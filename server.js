@@ -419,7 +419,7 @@ function cleanSegments(raw, duration) {
   const out = raw.map((s) => {
     const start = Number(s.start),
       end = Number(s.end);
-    if (!isFinite(start) || !isFinite(end) || end - start < 0.05)
+    if (!isFinite(start) || !isFinite(end) || end - start < 0.000001)
       throw httpError(400, "Invalid clip range");
     const preset = PRESETS.find((p) => p.id === s.preset) ? s.preset : "none";
     return {
@@ -455,7 +455,7 @@ function buildGraph(segs, hasAudio, speed) {
   segs.forEach((s, i) => {
     const ff = PRESETS.find((p) => p.id === s.preset).ff;
     const vf = [
-      "trim=start=" + s.start.toFixed(3) + ":end=" + s.end.toFixed(3),
+      "trim=start=" + s.start.toFixed(6) + ":end=" + s.end.toFixed(6),
       speed === 1
         ? "setpts=PTS-STARTPTS"
         : "setpts=(PTS-STARTPTS)/" + speed,
@@ -466,9 +466,9 @@ function buildGraph(segs, hasAudio, speed) {
     if (hasAudio) {
       parts.push(
         "[0:a]atrim=start=" +
-          s.start.toFixed(3) +
+          s.start.toFixed(6) +
           ":end=" +
-          s.end.toFixed(3) +
+          s.end.toFixed(6) +
           ",asetpts=PTS-STARTPTS" +
           audioTempo +
           "[a" +
@@ -513,8 +513,8 @@ async function startRender(body) {
   const unchanged =
     speed === 1 &&
     segs.length === 1 &&
-    segs[0].start < 0.05 &&
-    segs[0].end > info.duration - 0.05 &&
+    segs[0].start < 0.001 &&
+    segs[0].end > info.duration - 0.001 &&
     segs[0].preset === "none";
   if (unchanged && !(mode === "copy" && body.allowUnchanged === true))
     throw httpError(400, "No changes to save");

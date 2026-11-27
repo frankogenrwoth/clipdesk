@@ -6,6 +6,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const enc = encodeURIComponent;
 const KEYS = ["footage", "broll", "clips"];
 const NAMES = { footage: "Footage", broll: "B-roll", clips: "Clips" };
+const MIN_CLIP = 0.001; // 1 ms: the smallest editable slice
 const esc = (s) =>
   String(s).replace(
     /[&<>"']/g,
@@ -38,7 +39,12 @@ function fmt(s) {
   s = Math.max(0, s);
   const m = Math.floor(s / 60);
   const r = s - m * 60;
-  return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r.toFixed(1);
+  return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r.toFixed(3);
+}
+function parseTime(s) {
+  const m = String(s).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (!m) return NaN;
+  return (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2]);
 }
 function fmtShort(s) {
   s = Math.max(0, Math.round(s));
@@ -129,8 +135,8 @@ function isFull() {
   return (
     S.cur &&
     S.segs.length === 1 &&
-    S.segs[0].start < 0.05 &&
-    S.segs[0].end > S.info.duration - 0.05 &&
+    S.segs[0].start < MIN_CLIP &&
+    S.segs[0].end > S.info.duration - MIN_CLIP &&
     S.segs[0].preset === "none"
   );
 }
@@ -155,7 +161,7 @@ function segmentsForRange() {
   lay.forEach((l) => {
     const from = Math.max(a, l.t0);
     const to = Math.min(b, l.t1);
-    if (to - from < 0.05) return;
+    if (to - from < MIN_CLIP) return;
     out.push({
       start: l.start + (from - l.t0),
       end: l.start + (to - l.t0),
@@ -425,7 +431,7 @@ function seekEdit(p) {
   if (!S.cur || !S.segs.length) return;
   const lay = layout();
   const tot = total();
-  p = Math.max(0, Math.min(tot - 0.001, p));
+  p = Math.max(0, Math.min(tot, p));
   S.p = p;
   const i = indexAt(lay, p);
   S.playSeg = i;
@@ -441,9 +447,10 @@ function onPos() {
   $("#playhead").style.left =
     (tot ? Math.min(100, (S.p / tot) * 100) : 0) + "%";
   $("#tcNow").textContent = fmt(S.p);
+  if (document.activeElement !== $("#posInput")) $("#posInput").value = fmt(S.p);
   const tr = $("#track");
-  tr.setAttribute("aria-valuenow", S.p.toFixed(1));
-  tr.setAttribute("aria-valuemax", tot.toFixed(1));
+  tr.setAttribute("aria-valuenow", S.p.toFixed(3));
+  tr.setAttribute("aria-valuemax", tot.toFixed(3));
   if (i !== S.sel) {
     S.sel = i;
     refreshSelection();
@@ -461,7 +468,7 @@ function jumpClipEnd() {
   if (!S.cur || !S.segs.length) return;
   const lay = layout();
   const l = lay[indexAt(lay, S.p)];
-  seekEdit(Math.max(0, Math.min(l.t1 - 0.001, total() - 0.001)));
+  seekEdit(Math.max(0, Math.min(l.t1 - MIN_CLIP, total() - MIN_CLIP)));
 }
 
 function applyPreview() {
@@ -486,9 +493,9 @@ function togglePlay() {
 function play() {
   if (!S.cur) return;
   const end = S.range ? S.range.out : total();
-  if (S.range && (S.p < S.range.in - 0.001 || S.p >= end - 0.001)) {
-    seekEdit(S.range.in + 0.001);
-  } else if (!S.range && S.p >= total() - 0.05) {
+  if (S.range && (S.p < S.range.in - MIN_CLIP || S.p >= end - MIN_CLIP)) {
+    seekEdit(S.range.in + MIN_CLIP);
+  } else if (!S.range && S.p >= total() - MIN_CLIP) {
     seekEdit(0);
   }
   S.playing = true;
@@ -517,18 +524,18 @@ function loop() {
       ct = n.start;
     } else {
       stopPlay();
-      seekEdit(Math.max(0, total() - 0.001));
+      seekEdit(Math.max(0, total() - MIN_CLIP));
       return;
     }
   }
   S.p = lay[i].t0 + Math.max(0, ct - lay[i].start);
   if (S.range && S.p >= S.range.out - 0.02) {
     if (S.loopRange) {
-      seekEdit(S.range.in + 0.001);
+      seekEdit(S.range.in + MIN_CLIP);
       raf = requestAnimationFrame(loop);
     } else {
       stopPlay();
-      seekEdit(Math.max(0, S.range.out - 0.001));
+      seekEdit(Math.max(0, S.range.out - MIN_CLIP));
     }
     return;
   }
@@ -541,7 +548,7 @@ function updatePlayBtn() {
 
 const MIN_RATE = 0.1,
   MAX_RATE = 16;
-const RATE_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, 16];
+const RATE_STEPS = [0.1, MIN_CLIP5, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, 16];
 const rateText = (r) => String(Math.round(r * 100) / 100);
 function cleanRate(value) {
   const r = Number(value);
@@ -600,7 +607,7 @@ function split() {
   const i = indexAt(lay, S.p);
   const l = lay[i];
   const off = S.p - l.t0;
-  if (off < 0.2 || l.len - off < 0.2) {
+  if (off < MIN_CLIP || l.len - off < MIN_CLIP) {
     toast("Move the playhead inside the clip to split it");
     return;
   }
@@ -643,11 +650,11 @@ function deleteLeft() {
   const i = indexAt(lay, S.p);
   const l = lay[i];
   const off = S.p - l.t0;
-  if (off < 0.1) {
+  if (off < MIN_CLIP) {
     toast("Playhead is at the start of the clip, nothing to remove");
     return;
   }
-  if (l.len - off < 0.2) {
+  if (l.len - off < MIN_CLIP) {
     toast("Move the playhead earlier in the clip");
     return;
   }
@@ -656,7 +663,7 @@ function deleteLeft() {
   S.segs[i] = { ...S.segs[i], start: l.start + off };
   S.p = l.t0;
   afterEdit();
-  toast("Removed " + off.toFixed(1) + "s from the left of Clip " + (i + 1));
+  toast("Removed " + off.toFixed(3) + "s from the left of Clip " + (i + 1));
 }
 
 function deleteRight() {
@@ -665,22 +672,22 @@ function deleteRight() {
   const i = indexAt(lay, S.p);
   const l = lay[i];
   const off = S.p - l.t0;
-  if (l.len - off < 0.1) {
+  if (l.len - off < MIN_CLIP) {
     toast("Playhead is at the end of the clip, nothing to remove");
     return;
   }
-  if (off < 0.2) {
+  if (off < MIN_CLIP) {
     toast("Move the playhead further into the clip");
     return;
   }
   clearRange(true);
   snapshot();
   S.segs[i] = { ...S.segs[i], end: l.start + off };
-  S.p = l.t0 + Math.max(0, off - 0.05);
+  S.p = l.t0 + Math.max(0, off - MIN_CLIP);
   afterEdit();
   toast(
     "Removed " +
-      (l.len - off).toFixed(1) +
+      (l.len - off).toFixed(3) +
       "s from the right of Clip " +
       (i + 1),
   );
@@ -704,7 +711,7 @@ function setIn() {
   if (!S.cur) return;
   const p = S.p;
   const out = S.range ? S.range.out : total();
-  if (p >= out - 0.05) {
+  if (p >= out - MIN_CLIP) {
     toast("In point must be before the out point");
     return;
   }
@@ -718,7 +725,7 @@ function setOut() {
   if (!S.cur) return;
   const p = S.p;
   const inn = S.range ? S.range.in : 0;
-  if (p <= inn + 0.05) {
+  if (p <= inn + MIN_CLIP) {
     toast("Out point must be after the in point");
     return;
   }
@@ -1004,8 +1011,8 @@ function renderRange() {
     el.hidden = true;
     return;
   }
-  const a = Math.max(0, Math.min(tot - 0.05, S.range.in));
-  const b = Math.max(a + 0.05, Math.min(tot, S.range.out));
+  const a = Math.max(0, Math.min(tot - MIN_CLIP, S.range.in));
+  const b = Math.max(a + MIN_CLIP, Math.min(tot, S.range.out));
   S.range.in = a;
   S.range.out = b;
   el.hidden = false;
@@ -1702,6 +1709,14 @@ $("#pathInput").addEventListener("keydown", (e) => {
 });
 
 $("#playBtn").addEventListener("click", togglePlay);
+$("#posInput").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const p = parseTime($("#posInput").value);
+  if (!Number.isFinite(p)) return toast("Enter a time like 12.345 or 01:02.345");
+  seekEdit(p);
+  $("#posInput").blur();
+});
 $("#speedBtns").addEventListener("click", (e) => {
   const b = e.target.closest("[data-rate]");
   if (b) setRate(b.dataset.rate);
@@ -1774,7 +1789,7 @@ track.addEventListener("pointermove", (e) => {
 function endPointer() {
   if (rangeStart !== null) {
     rangeStart = null;
-    if (S.range && S.range.out - S.range.in < 0.05) S.range = null;
+    if (S.range && S.range.out - S.range.in < MIN_CLIP) S.range = null;
     renderRange();
     renderSelInfo();
   }
@@ -1797,6 +1812,11 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && k === "z") {
     e.preventDefault();
     undo();
+    return;
+  }
+  if (e.altKey && (k === "arrowleft" || k === "arrowright")) {
+    e.preventDefault();
+    seekEdit(S.p + (k === "arrowleft" ? -MIN_CLIP : MIN_CLIP));
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;

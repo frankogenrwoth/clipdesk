@@ -69,6 +69,9 @@ textarea{height:auto;width:100%;padding:10px 12px;line-height:1.5;resize:vertica
 .round{width:44px;height:44px;border-radius:50%;border:0;background:#e8ecf3;color:#0e1116;display:flex;align-items:center;justify-content:center}
 .round svg{width:18px;height:18px}
 .tc{font:500 16px "JetBrains Mono",monospace}
+.jump{display:flex;align-items:center;gap:6px}
+.jump input{width:82px;height:30px;padding:0 7px;border:1px solid #2f3848;border-radius:6px;background:#0e1116;color:#e8ecf3;font:11px "JetBrains Mono",monospace}
+.jump input:focus{outline:1px solid #4fd8c8}
 .speed{display:flex;align-items:center;gap:5px}
 .speed .seg-btn{height:30px;padding:0 9px;font-size:11px}
 .speed .custom{display:flex;align-items:center;gap:3px}

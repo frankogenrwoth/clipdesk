@@ -18,14 +18,24 @@ export async function describeEmotion(description) {
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-      contents: [{ role: "user", parts: [{ text: buildUserPrompt(description.trim()) }] }],
-      generationConfig: { temperature: 0.7, responseMimeType: "application/json" },
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: buildUserPrompt(description.trim()) }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.7,
+        responseMimeType: "application/json",
+      },
     }),
   });
   if (!res.ok) throw new Error(`Gemini API ${res.status}: ${await res.text()}`);
 
   const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
+  const text = data?.candidates?.[0]?.content?.parts
+    ?.map((p) => p.text ?? "")
+    .join("");
   if (!text) throw new Error("Empty response from model.");
   const out = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "").trim());
 
