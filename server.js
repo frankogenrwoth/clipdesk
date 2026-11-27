@@ -88,6 +88,7 @@ const PRESETS = [
 const CONFIG_FILE = path.join(DATA, "config.json");
 const EDITS_FILE = path.join(DATA, "edits.json");
 const TITLES_FILE = path.join(DATA, "titles.json");
+const PROGRESS_FILE = path.join(DATA, "clipdesk.progress.json");
 
 function readJson(file, fallback) {
   try {
@@ -115,6 +116,29 @@ config = {
   speed: cleanSpeed(config && config.speed),
 };
 let edits = readJson(EDITS_FILE, {});
+let progress = readJson(PROGRESS_FILE, {});
+if (!progress || typeof progress !== "object" || Array.isArray(progress))
+  progress = {};
+function progressFor(file, info) {
+  const rec = progress[file] || {};
+  const edit = !!rec.edit || !!(edits[file] && edits[file].segments);
+  const description = !!rec.description || !!(info && info.embeddedDescription);
+  const ready = !!rec.ready;
+  return { edit, description, ready, done: edit && description && ready };
+}
+function setProgress(file, patch) {
+  const rec = { ...(progress[file] || {}) };
+  for (const k of ["edit", "description", "ready"]) {
+    if (patch[k] === undefined) continue;
+    rec[k] = !!patch[k];
+    if (rec[k]) rec[k + "At"] = Date.now();
+    else delete rec[k + "At"];
+  }
+  rec.updated = Date.now();
+  progress[file] = rec;
+  writeJson(PROGRESS_FILE, progress);
+  return rec;
+}
 let titles = readJson(TITLES_FILE, { counters: {}, files: {} });
 if (!titles || typeof titles !== "object" || Array.isArray(titles)) titles = {};
 if (!titles.counters || typeof titles.counters !== "object")
@@ -287,6 +311,7 @@ async function scanFolder(key) {
         hasAudio: info.hasAudio,
         error: info.error,
         edited: !!(edits[f] && edits[f].segments),
+        status: progressFor(f, info),
       };
     }
   }
@@ -565,6 +590,11 @@ async function startRender(body) {
         fs.renameSync(tmp, outPath);
         job.output = outPath;
       }
+      setProgress(job.output, {
+        edit: true,
+        description: !!description,
+        ready: false,
+      });
       job.progress = 1;
       job.status = "done";
     } catch (e) {
@@ -765,6 +795,7 @@ async function writeMetadata(body) {
     if (value) tags.push([key, value]);
   }
   if (!tags.length) throw httpError(400, "No metadata to write");
+  const hasDescription = tags.some((t) => t[0] === "description");
 
   const ext = path.extname(src),
     dir = path.dirname(src),
@@ -819,10 +850,12 @@ async function writeMetadata(body) {
       if (body.backup)
         fs.renameSync(src, uniquePath(path.join(dir, base + ".bak" + ext)));
       fs.renameSync(tmp, src);
+      setProgress(src, { description: hasDescription });
       return { path: src };
     }
     const out = uniquePath(path.join(dir, base + "_meta" + ext));
     fs.renameSync(tmp, out);
+    setProgress(out, { description: hasDescription });
     return { path: out };
   } catch (e) {
     try {
@@ -1011,11 +1044,23 @@ const server = http.createServer(async (req, res) => {
 
     if (p === "/api/info") {
       const file = safeFile(url.searchParams.get("path"));
+      const info = await probe(file);
       return send(res, 200, {
-        ...(await probe(file)),
+        ...info,
         title: (titles.files[file] && titles.files[file].title) || null,
         edit: edits[file] || null,
+        status: progressFor(file, info),
       });
+    }
+
+    if (p === "/api/progress" && req.method === "GET")
+      return send(res, 200, progress);
+
+    if (p === "/api/progress" && req.method === "POST") {
+      const body = await readBody(req);
+      const file = safeFile(body.path);
+      const rec = setProgress(file, body);
+      return send(res, 200, { path: file, ...rec, ...progressFor(file) });
     }
 
     if (p === "/api/edit" && req.method === "PUT") {
@@ -1033,6 +1078,7 @@ const server = http.createServer(async (req, res) => {
         saved: Date.now(),
       };
       writeJson(EDITS_FILE, edits);
+      setProgress(file, { edit: true, ready: false });
       return send(res, 200, { ok: true });
     }
 
@@ -1040,6 +1086,7 @@ const server = http.createServer(async (req, res) => {
       const file = safeFile(url.searchParams.get("path"));
       delete edits[file];
       writeJson(EDITS_FILE, edits);
+      setProgress(file, { edit: false, ready: false });
       return send(res, 200, { ok: true });
     }
 

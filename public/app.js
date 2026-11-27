@@ -133,7 +133,7 @@ function isFull() {
     S.segs[0].preset === "none"
   );
 }
-const needsRender = () => !!S.cur && !isFull();
+const needsRender = () => !!S.cur && (!isFull() || S.rate !== 1);
 const isDefault = () => isFull() && !S.segs[0].note;
 function descriptionText() {
   return S.segs
@@ -200,6 +200,33 @@ async function applyFolder(key, value) {
 function syncPath() {
   $("#pathInput").value = S.config.folders[S.tab] || "";
   $("#fPath").value = S.config.folders[F.folder] || "";
+}
+
+function applyStatus(file, patch) {
+  if (!file) return;
+  file.status = { ...(file.status || {}), ...patch };
+  file.status.done = !!(
+    file.status.edit &&
+    file.status.description &&
+    file.status.ready
+  );
+}
+function renderStatus() {
+  const st = S.cur && S.cur.status;
+  $("#statusInfo").textContent = st
+    ? st.done
+      ? "Status: Ready"
+      : "Status: edit " +
+        (st.edit ? "✓" : "–") +
+        " · description " +
+        (st.description ? "✓" : "–") +
+        " · marked " +
+        (st.ready ? "✓" : "–")
+    : "";
+  const b = $("#readyBtn");
+  b.disabled = !S.cur;
+  b.classList.toggle("on", !!(st && st.ready));
+  b.setAttribute("aria-pressed", String(!!(st && st.ready)));
 }
 
 function renderNav() {
@@ -274,6 +301,11 @@ function renderNav() {
         (f.edited
           ? '<span class="dot" role="img" aria-label="Has saved edits"></span>'
           : "") +
+        (f.status && f.status.done
+          ? '<span class="badge ok">Ready</span>'
+          : f.status && f.status.edit
+            ? '<span class="badge">Edit</span>'
+            : "") +
         "</button>"
       );
     })
@@ -298,6 +330,7 @@ async function openVideo(file) {
   S.cur = file;
   S.info = info;
   if (info.title) file.title = info.title;
+  if (info.status) applyStatus(file, info.status);
   S.range = null;
   S.history = [];
   S.proxy = false;
@@ -706,6 +739,25 @@ function toggleLoopRange() {
   toast(S.loopRange ? "Range will loop" : "Range plays once");
 }
 
+async function toggleReady() {
+  if (!S.cur) return;
+  const ready = !(S.cur.status && S.cur.status.ready);
+  try {
+    const rec = await post("/api/progress", {
+      path: S.cur.path,
+      ready,
+    });
+    applyStatus(S.cur, rec);
+    const f = findFile(S.cur.path);
+    if (f) applyStatus(f, rec);
+    renderNav();
+    renderStatus();
+    toast(S.cur.status.done ? "Clip is ready" : "Ready marker updated");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 function setPreset(id) {
   if (!S.cur) return;
   snapshot();
@@ -734,6 +786,7 @@ function scheduleSave() {
   }));
   const def = isDefault();
   file.edited = !def;
+  applyStatus(file, { edit: !def });
   saveTimer = setTimeout(async () => {
     try {
       if (def) await api("/api/edit?path=" + enc(path), { method: "DELETE" });
@@ -759,6 +812,7 @@ function renderAll() {
   renderPresets();
   renderSelInfo();
   renderControls();
+  renderStatus();
   onPos();
   updatePlayBtn();
 }
@@ -1029,7 +1083,7 @@ function openSave() {
       " clip" +
       (S.segs.length === 1 ? "" : "s") +
       "</span><span>New length " +
-      fmtShort(total()) +
+      fmtShort(total() / S.rate) +
       " (was " +
       fmtShort(S.info.duration) +
       ")</span><span>Filters on " +
@@ -1037,6 +1091,11 @@ function openSave() {
       " clip" +
       (nFilters === 1 ? "" : "s") +
       "</span></div>" +
+      (S.rate === 1
+        ? ""
+        : '<p class="muted small">Saved at ' +
+          rateText(S.rate) +
+          "× speed; audio pitch is preserved.</p>") +
       '<label class="check"><input type="checkbox" id="bakChk" checked> Keep a backup copy next to it (' +
       esc(bak) +
       ")</label>" +
@@ -1117,7 +1176,8 @@ function saveAs() {
     return;
   }
   stopPlay();
-  const dur = segments.reduce((a, s) => a + (s.end - s.start), 0);
+  const dur =
+    segments.reduce((a, s) => a + (s.end - s.start), 0) / S.rate;
   const what = S.range ? "the selected range" : "the whole edited timeline";
   dialog(
     "<h2>Save as a new clip?</h2>" +
@@ -1131,6 +1191,11 @@ function saveAs() {
       "</span><span>New length " +
       fmtShort(dur) +
       "</span></div>" +
+      (S.rate === 1
+        ? ""
+        : '<p class="muted small">Saved at ' +
+          rateText(S.rate) +
+          "× speed; audio pitch is preserved.</p>") +
       '<div class="dlg-actions"><button class="btn" data-act="cancel" data-focus>Cancel</button><button class="btn primary" data-act="ok">Save clip</button></div>',
     {
       cancel: closeDialog,
@@ -1567,6 +1632,7 @@ $("#setInBtn").addEventListener("click", setIn);
 $("#setOutBtn").addEventListener("click", setOut);
 $("#clearRangeBtn").addEventListener("click", () => clearRange());
 $("#loopRangeBtn").addEventListener("click", toggleLoopRange);
+$("#readyBtn").addEventListener("click", toggleReady);
 $("#undoBtn").addEventListener("click", undo);
 
 $("#deleteBtn").addEventListener("click", deleteFile);
