@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip Desk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%234fd8c8%27/%3E%3Cpath d=%27M12 8v16l12-8z%27 fill=%27%2306201d%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" fill="currentColor"/></svg></span>Clip Desk</div>
+  <nav class="views" aria-label="Views">
+    <button id="viewEditor" class="seg-btn on" aria-pressed="true">Editor</button>
+    <button id="viewFolders" class="seg-btn" aria-pressed="false">Folders</button>
+  </nav>
+  <div id="crumb" class="crumb"></div>
+  <span id="pill" class="pill" hidden><i></i>Edits not applied to the file yet</span>
+  <button id="undoBtn" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
+  <button id="revertBtn" class="btn info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>Revert edits</button>
+  <button id="titleBtn" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>Embed title</button>
+  <button id="descBtn" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h11M4 20h7"/></svg>Embed description</button>
+  <button id="deleteBtn" class="btn danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6v12a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Delete file</button>
+  <button id="saveAsBtn" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg>Save as</button>
+  <button id="saveBtn" class="btn primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l4 4v14H5z"/><path d="M8 3v6h8V3"/><path d="M8 21v-7h8v7"/></svg>Save to disk</button>
+</header>
+
+<div id="editorView" class="body">
+  <aside id="nav" class="side">
+    <div class="field">
+      <label for="pathInput" class="label">Folder path</label>
+      <div class="row">
+        <input id="pathInput" class="mono" type="text" spellcheck="false" placeholder="~/Videos/Episode-12">
+        <button id="scanBtn" class="btn">Scan</button>
+      </div>
+    </div>
+    <div id="tabs" class="tabs"></div>
+    <div id="list" class="list"></div>
+  </aside>
+
+  <main id="main" class="main">
+    <div class="frame" id="frame">
+      <video id="vid" playsinline preload="auto"></video>
+      <div id="empty" class="empty">Choose a folder on the left, then pick a video to start editing.</div>
+      <div id="chipName" class="chip tl" hidden></div>
+      <div id="chipPreset" class="chip tr" hidden></div>
+      <div id="proxyMsg" class="proxy" hidden></div>
+    </div>
+
+    <div class="transport">
+      <button id="playBtn" class="round" aria-label="Play or pause"></button>
+      <div class="tc"><span id="tcNow">00:00.0</span> <span class="muted">/ <span id="tcTotal">00:00.0</span></span></div>
+      <div id="speedBtns" class="speed" role="group" aria-label="Playback speed">
+        <span class="muted small">Speed</span>
+        <button class="seg-btn" data-rate="0.5" aria-pressed="false">0.5×</button>
+        <button class="seg-btn on" data-rate="1" aria-pressed="true">1×</button>
+        <button class="seg-btn" data-rate="1.5" aria-pressed="false">1.5×</button>
+        <button class="seg-btn" data-rate="2" aria-pressed="false">2×</button>
+        <button class="seg-btn" data-rate="4" aria-pressed="false">4×</button>
+        <label class="custom" title="Custom playback speed (0.1×–16×)">
+          <input id="speedInput" type="number" min="0.1" max="16" step="any" value="1" inputmode="decimal" aria-label="Custom playback speed">
+          <span class="unit">×</span>
+        </label>
+      </div>
+      <div id="selInfo" class="muted right"></div>
+    </div>
+
+    <div class="card tools">
+      <button id="splitBtn" class="btn primary" title="Shortcut: S"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>Split</button>
+      <button id="mergeBtn" class="btn" title="Shortcut: M"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h7M14 12h7M10 8l4 4-4 4M14 8l-4 4 4 4"/></svg>Merge</button>
+      <button id="delLeftBtn" class="btn danger" title="Shortcut: Q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4v16"/><path d="M3 9l5 6M8 9l-5 6"/></svg>Delete left</button>
+      <button id="delRightBtn" class="btn danger" title="Shortcut: W"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4v16"/><path d="M16 9l5 6M21 9l-5 6"/></svg>Delete right</button>
+      <button id="setInBtn" class="btn" title="Set in (I)" aria-label="Set in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16"/><path d="M18 7l-8 5 8 5z"/></svg></button>
+      <button id="setOutBtn" class="btn" title="Set out (O)" aria-label="Set out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4v16"/><path d="M6 7l8 5-8 5z"/></svg></button>
+      <button id="clearRangeBtn" class="btn" title="Clear range (R)" aria-label="Clear range"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <button id="loopRangeBtn" class="seg-btn" title="Loop range" aria-label="Loop range" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V7a3 3 0 0 1 3-3h9l-2-2m2 2-2 2"/><path d="M20 15v2a3 3 0 0 1-3 3H8l2 2m-2-2 2-2"/></svg></button>
+      <div id="toolHint" class="muted right grow"></div>
+    </div>
+
+    <section class="card" aria-label="Timeline">
+      <div class="card-head"><h2>Timeline</h2><span class="mono muted small"><span id="tlTotal">00:00.0</span> total</span></div>
+      <div id="track" class="track" tabindex="0" role="slider" aria-label="Playhead position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+        <div id="ruler" class="ruler"></div>
+        <div id="segs" class="segs"></div>
+        <div id="range" class="range" hidden></div>
+        <div id="playhead" class="playhead"><i></i></div>
+      </div>
+      <p class="muted small keys">Space play · S split · M merge · Q/W trim · I/O range in/out · R clear range · [ / ] speed · Shift-drag selects a range · ←/→ step · ↑/↓ clip start/end · Ctrl/Cmd+Z undo</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <label for="note" class="label big">Note for <span id="noteFor">clip</span></label>
+        <span id="noteCount" class="mono muted small">0 chars</span>
+      </div>
+      <textarea id="note" rows="3" placeholder="Describe this clip: what is said, why it stays, what to do with it"></textarea>
+    </section>
+  </main>
+
+  <aside id="side" class="side right-side">
+    <div>
+      <h2 class="label big">Filter presets</h2>
+      <div class="muted small mt">Applies to <b id="presetFor">clip</b></div>
+    </div>
+    <div id="presets" class="presets"></div>
+    <button id="applyAll" class="btn wide">Apply this look to whole video</button>
+    <p class="muted small">Looks preview live here and are rendered into the file by ffmpeg when you save.</p>
+  </aside>
+</div>
+
+<div id="foldersView" class="folders" hidden>
+  <aside class="side">
+    <h1>Your three folders</h1>
+    <p class="muted">Footage is what you edit, B-roll is what you cut away to, Clips is where finished pieces live.</p>
+    <div id="folderCards" class="cards"></div>
+  </aside>
+  <main class="main">
+    <div class="card">
+      <label id="fPathLabel" for="fPath" class="label">Folder path</label>
+      <div class="row wrap">
+        <input id="fPath" class="mono grow" type="text" spellcheck="false">
+        <button id="fSave" class="btn primary">Save and rescan</button>
+      </div>
+      <span class="muted small">New files dropped into this folder show up in the editor after a rescan. Files are only ever read or changed inside these three folders.</span>
+    </div>
+    <div class="row wrap">
+      <label for="fFilter" class="muted small">Filter</label>
+      <input id="fFilter" type="search" class="grow" placeholder="Search file names">
+    </div>
+    <div class="card table-card">
+      <div class="table" id="fTable"></div>
+    </div>
+  </main>
+</div>
+
+<div id="dialogHost"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
