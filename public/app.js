@@ -1073,6 +1073,7 @@ async function doRender(mode, backup) {
       segments,
       mode,
       backup,
+      speed: S.rate,
       confirmOverwrite: mode === "overwrite",
     });
     const job = await waitJob(id, (p) => {
@@ -1149,6 +1150,7 @@ async function runSaveAs(path, segments) {
       path,
       segments,
       mode: "copy",
+      speed: S.rate,
       allowUnchanged: true,
     });
     const job = await waitJob(id);
