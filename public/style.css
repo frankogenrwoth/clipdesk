@@ -54,6 +54,8 @@ textarea{height:auto;width:100%;padding:10px 12px;line-height:1.5;resize:vertica
 .badge{flex:0 0 auto;padding:3px 7px;border-radius:6px;background:#232b3a;color:#a6b0c0;font-size:10px;font-weight:600}
 .badge.ok{background:#1f3f4f;color:#4fd8c8}
 .status-info{font-family:"JetBrains Mono",monospace}
+.keys-grid{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;align-items:center;max-height:60vh;overflow:auto}
+.keys-grid .key{font:11px "JetBrains Mono",monospace;padding:3px 7px;border:1px solid #2f3848;border-radius:6px;background:#0e1116;white-space:nowrap}
 .hint{color:#a6b0c0;padding:8px;line-height:1.5}
 .err{color:#ff9b9b}
 

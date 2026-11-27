@@ -35,6 +35,10 @@ Optional: `PORT=8080 node server.js`, and `CLIPDESK_DATA=/some/dir` to move the 
 - Every file gets a stable title from its folder's count (`clip_001`, `clip_002`, …) stored in `data/titles.json`. Numbers are per folder and are never reused, so they do not shift when files are added or removed. The title is shown in the file lists and written into the video's `title` tag when you Save to disk. "Embed title" writes the tag on its own with a stream copy (no re-encoding), with an optional backup.
 - "Embed description" builds a description from your clip notes (`Clip 1: …`, one per line) and writes it into the video's `description` tag with the same stream copy. Saving to disk also writes the notes as the description tag in the same re-encode pass. Both tags live inside the actual video file; verify with `ffprobe -v error -show_entries format_tags=title,description file.mp4`.
 
+## Shortcuts
+
+Press `?` (or the `?` button in the header) for the full shortcut list. Space plays/pauses globally; `S`/`M` split/merge, `Q`/`W` trim, `I`/`O` range, `R`/`L` clear/loop, `K` ready, `A` apply filter to all, `G`/`D`/`B` AI/save/save-with-backup description, `T`/`E` embed title/description, `V`/`F` views/folder path, Ctrl/Cmd+S save, Ctrl/Cmd+Shift+S save as, Ctrl/Cmd+Z undo.
+
 ## Notes
 
 - The server listens on 127.0.0.1 only and refuses any file outside your three folders.

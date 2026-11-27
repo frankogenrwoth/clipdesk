@@ -16,6 +16,7 @@
   </nav>
   <div id="crumb" class="crumb"></div>
   <span id="pill" class="pill" hidden><i></i>Edits not applied to the file yet</span>
+  <button id="helpBtn" class="btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
   <button id="undoBtn" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
   <button id="revertBtn" class="btn info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>Revert edits</button>
   <button id="titleBtn" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>Embed title</button>
@@ -88,7 +89,7 @@
         <div id="range" class="range" hidden></div>
         <div id="playhead" class="playhead"><i></i></div>
       </div>
-      <p class="muted small keys">Space play · S split · M merge · Q/W trim · I/O range in/out · R clear range · [ / ] speed · Shift-drag selects a range · ←/→ frame (Alt = 1ms, Shift = 1s) · type a time in Go to · ↑/↓ clip start/end · Ctrl/Cmd+Z undo</p>
+      <p class="muted small keys">Space play · S split · M merge · Q/W trim · I/O range in/out · R clear range · [ / ] speed · Shift-drag selects a range · ←/→ frame (Alt = 1ms, Shift = 1s) · type a time in Go to · ↑/↓ clip start/end · Ctrl/Cmd+Z undo · ? all shortcuts</p>
     </section>
 
     <section class="card">
@@ -99,7 +100,8 @@
       <textarea id="note" rows="3" placeholder="Describe this clip: what is said, why it stays, what to do with it"></textarea>
       <div class="row">
         <button id="aiDescBtn" class="btn" title="Write a feeling-based description with Gemini">AI description</button>
-        <button id="saveDescBtn" class="btn primary" title="Embed the AI JSON description into the video file">Save description</button>
+        <button id="saveDescBtn" class="btn primary" title="Embed the description without a backup file">Save description</button>
+        <button id="saveDescBakBtn" class="btn" title="Embed the description and keep a .bak copy">Save with backup</button>
         <span id="aiState" class="muted small"></span>
       </div>
     </section>

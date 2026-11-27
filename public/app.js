@@ -42,7 +42,9 @@ function fmt(s) {
   return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r.toFixed(3);
 }
 function parseTime(s) {
-  const m = String(s).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  const m = String(s)
+    .trim()
+    .match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
   if (!m) return NaN;
   return (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2]);
 }
@@ -166,7 +168,7 @@ function segmentsForRange() {
       start: l.start + (from - l.t0),
       end: l.start + (to - l.t0),
       preset: l.preset,
-      note: l.note
+      note: l.note,
     });
   });
   return out;
@@ -232,6 +234,7 @@ function renderStatus() {
     : "";
   $("#aiDescBtn").disabled = !S.cur;
   $("#saveDescBtn").disabled = !S.cur;
+  $("#saveDescBakBtn").disabled = !S.cur;
   const b = $("#readyBtn");
   b.disabled = !S.cur;
   b.classList.toggle("on", !!(st && st.ready));
@@ -447,7 +450,8 @@ function onPos() {
   $("#playhead").style.left =
     (tot ? Math.min(100, (S.p / tot) * 100) : 0) + "%";
   $("#tcNow").textContent = fmt(S.p);
-  if (document.activeElement !== $("#posInput")) $("#posInput").value = fmt(S.p);
+  if (document.activeElement !== $("#posInput"))
+    $("#posInput").value = fmt(S.p);
   const tr = $("#track");
   tr.setAttribute("aria-valuenow", S.p.toFixed(3));
   tr.setAttribute("aria-valuemax", tot.toFixed(3));
@@ -577,7 +581,10 @@ function setRate(rate, opts) {
   });
   $("#speedInput").value = rateText(S.rate);
   if (persist) saveRate(S.rate);
-  if (!quiet) toast(S.rate === 1 ? "Normal speed" : "Playing at " + rateText(S.rate) + "×");
+  if (!quiet)
+    toast(
+      S.rate === 1 ? "Normal speed" : "Playing at " + rateText(S.rate) + "×",
+    );
 }
 function nudgeRate(dir) {
   const steps = dir > 0 ? RATE_STEPS : [...RATE_STEPS].reverse();
@@ -633,7 +640,8 @@ function merge() {
     j = i;
     i -= 1;
   }
-  const a = S.segs[i], b = S.segs[j];
+  const a = S.segs[i],
+    b = S.segs[j];
   const note = [String(a.note || "").trim(), String(b.note || "").trim()]
     .filter(Boolean)
     .join("\n");
@@ -751,7 +759,11 @@ function toggleLoopRange() {
 }
 
 function colonDescription(ai) {
-  const c = ai || { emotions: [], emotional_description: "", narration_fit: [] };
+  const c = ai || {
+    emotions: [],
+    emotional_description: "",
+    narration_fit: [],
+  };
   const sentence = (s) => (s ? (/[.!?]$/.test(s) ? s : s + ".") : "");
   return (
     "Feeling: " +
@@ -791,7 +803,7 @@ async function generateAiDescription() {
   }
 }
 
-async function saveAiDescription() {
+async function saveAiDescription(backup) {
   if (!S.cur) return toast("Open a video first");
   const ai = S.ai || {
     emotions: [],
@@ -810,7 +822,7 @@ async function saveAiDescription() {
       description: colonDescription(ai),
       ai,
       mode: "overwrite",
-      backup: true,
+      backup: !!backup,
       confirmOverwrite: true,
     });
     closeDialog();
@@ -1040,9 +1052,7 @@ function renderSelInfo() {
       " of " +
       lay.length +
       " selected" +
-      (S.range
-        ? " · playing " + fmt(S.range.in) + "–" + fmt(S.range.out)
-        : "")
+      (S.range ? " · playing " + fmt(S.range.in) + "–" + fmt(S.range.out) : "")
     : "";
   $("#toolHint").innerHTML = l
     ? "Acts on <b>Clip " +
@@ -1097,6 +1107,43 @@ function dialog(html, handlers, opts) {
 function closeDialog() {
   $("#dialogHost").innerHTML = "";
   dlgHandlers = {};
+}
+
+function showShortcuts() {
+  const rows = [
+    ["Space", "Play / pause (works anywhere, even with a button focused)"],
+    ["S / M", "Split / merge selected clip"],
+    ["Q / W", "Delete left / right of playhead"],
+    ["I / O", "Set range in / out"],
+    ["R / L", "Clear range / toggle loop"],
+    ["K", "Toggle Ready marker"],
+    ["A", "Apply selected filter to all clips"],
+    ["[ / ]", "Slower / faster preview and export speed"],
+    ["← / →", "Step one frame (Shift = 1s, Alt = 1ms)"],
+    ["↑ / ↓", "Jump to clip start / end"],
+    ["Ctrl/Cmd+Z", "Undo last edit"],
+    ["Ctrl/Cmd+S", "Save to disk"],
+    ["Ctrl/Cmd+Shift+S", "Save as new clip"],
+    ["G / D / B", "AI description / Save description / Save with backup"],
+    ["T / E", "Embed title / embed description"],
+    ["V / F", "Toggle views / focus folder path"],
+    ["?", "This shortcut list"],
+  ];
+  dialog(
+    '<h2>Keyboard shortcuts</h2><div class="keys-grid">' +
+      rows
+        .map(
+          ([key, label]) =>
+            '<span class="key">' +
+            esc(key) +
+            '</span><span class="muted small">' +
+            esc(label) +
+            "</span>",
+        )
+        .join("") +
+      '</div><div class="dlg-actions"><button class="btn primary" data-act="cancel" data-focus>Close</button></div>',
+    { cancel: closeDialog },
+  );
 }
 
 $("#dialogHost").addEventListener("click", (e) => {
@@ -1187,7 +1234,7 @@ function openSave() {
         : '<p class="muted small">Saved at ' +
           rateText(S.rate) +
           "× speed; audio pitch is preserved.</p>") +
-      '<label class="check"><input type="checkbox" id="bakChk" checked> Keep a backup copy next to it (' +
+      '<label class="check"><input type="checkbox" id="bakChk">Keep a backup copy next to it (' +
       esc(bak) +
       ")</label>" +
       (hasNotes
@@ -1268,8 +1315,7 @@ function saveAs() {
     return;
   }
   stopPlay();
-  const dur =
-    segments.reduce((a, s) => a + (s.end - s.start), 0) / S.rate;
+  const dur = segments.reduce((a, s) => a + (s.end - s.start), 0) / S.rate;
   const what = S.range ? "the selected range" : "the whole edited timeline";
   dialog(
     "<h2>Save as a new clip?</h2>" +
@@ -1381,7 +1427,7 @@ function openTitle() {
       "</span><span>" +
       (embedded ? "Current file tag: " + esc(embedded) : "No title tag yet") +
       "</span></div>" +
-      '<label class="check"><input type="checkbox" id="mBakChk" checked> Keep a backup copy next to it (' +
+      '<label class="check"><input type="checkbox" id="mBakChk"> Keep a backup copy next to it (' +
       esc(bak) +
       ")</label>" +
       '<p class="err small">Without a backup, the original cannot be restored.</p>' +
@@ -1418,7 +1464,12 @@ async function embedDescription(mode, backup) {
       S.bust = Date.now();
       const fresh = findFile(path);
       if (fresh) await openVideo(fresh);
-      toast("Embedded description from " + count + " clip note" + (count === 1 ? "" : "s"));
+      toast(
+        "Embedded description from " +
+          count +
+          " clip note" +
+          (count === 1 ? "" : "s"),
+      );
     } else {
       toast("Saved as " + base(out.path));
     }
@@ -1452,13 +1503,17 @@ function openDescription() {
   dialog(
     "<h2>Embed description in file metadata?</h2>" +
       '<p class="muted">Built from your clip notes and written into the file with a stream copy, so picture and sound stay untouched.</p>' +
-      '<pre class="pathbox">' + esc(preview) + "</pre>" +
+      '<pre class="pathbox">' +
+      esc(preview) +
+      "</pre>" +
       '<div class="facts"><span>' +
       S.segs.filter((s) => String(s.note || "").trim()).length +
       " note(s)</span><span>" +
-      (embedded ? "Current file tag: " + esc(embedded) : "No description tag yet") +
+      (embedded
+        ? "Current file tag: " + esc(embedded)
+        : "No description tag yet") +
       "</span></div>" +
-      '<label class="check"><input type="checkbox" id="dBakChk" checked> Keep a backup copy next to it (' +
+      '<label class="check"><input type="checkbox" id="dBakChk"> Keep a backup copy next to it (' +
       esc(bak) +
       ")</label>" +
       '<p class="err small">Without a backup, the original cannot be restored.</p>' +
@@ -1685,6 +1740,7 @@ function setView(v) {
     syncPath();
   }
 }
+$("#helpBtn").addEventListener("click", showShortcuts);
 $("#viewEditor").addEventListener("click", () => setView("editor"));
 $("#viewFolders").addEventListener("click", () => setView("folders"));
 
@@ -1713,7 +1769,8 @@ $("#posInput").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
   const p = parseTime($("#posInput").value);
-  if (!Number.isFinite(p)) return toast("Enter a time like 12.345 or 01:02.345");
+  if (!Number.isFinite(p))
+    return toast("Enter a time like 12.345 or 01:02.345");
   seekEdit(p);
   $("#posInput").blur();
 });
@@ -1740,7 +1797,8 @@ $("#deleteBtn").addEventListener("click", deleteFile);
 $("#titleBtn").addEventListener("click", openTitle);
 $("#descBtn").addEventListener("click", openDescription);
 $("#aiDescBtn").addEventListener("click", generateAiDescription);
-$("#saveDescBtn").addEventListener("click", saveAiDescription);
+$("#saveDescBtn").addEventListener("click", () => saveAiDescription(false));
+$("#saveDescBakBtn").addEventListener("click", () => saveAiDescription(true));
 $("#saveAsBtn").addEventListener("click", saveAs);
 $("#saveBtn").addEventListener("click", openSave);
 $("#applyAll").addEventListener("click", applyAll);
@@ -1760,7 +1818,10 @@ const track = $("#track");
 let rangeStart = null;
 function posFromEvent(e) {
   const r = track.getBoundingClientRect();
-  return Math.max(0, Math.min(total(), ((e.clientX - r.left) / r.width) * total()));
+  return Math.max(
+    0,
+    Math.min(total(), ((e.clientX - r.left) / r.width) * total()),
+  );
 }
 function scrubTo(e) {
   seekEdit(posFromEvent(e));
@@ -1799,16 +1860,43 @@ track.addEventListener("pointerup", endPointer);
 track.addEventListener("pointercancel", endPointer);
 
 document.addEventListener("keydown", (e) => {
-  if (S.view !== "editor" || !S.cur || $("#dialogHost").innerHTML) return;
   const tag = e.target.tagName;
-  if (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    tag === "BUTTON"
-  )
-    return;
+  const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
   const k = e.key.toLowerCase();
+  const modal = $("#dialogHost").innerHTML;
+
+  if (e.key === "Escape" && modal && $("#dialogHost").dataset.locked !== "1") {
+    e.preventDefault();
+    closeDialog();
+    return;
+  }
+  if (k === "?" && !typing && !modal) {
+    e.preventDefault();
+    showShortcuts();
+    return;
+  }
+  if (typing || modal) return;
+
+  // Play/pause is global: it works in both views and even when a button has focus.
+  if (k === " " && S.cur) {
+    e.preventDefault();
+    if (tag === "BUTTON") e.target.blur();
+    togglePlay();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && k === "s") {
+    e.preventDefault();
+    if (S.cur) {
+      if (e.shiftKey) saveAs();
+      else openSave();
+    }
+    return;
+  }
+  if (!S.cur) {
+    if (k === "v") setView(S.view === "editor" ? "folders" : "editor");
+    return;
+  }
+
   if ((e.ctrlKey || e.metaKey) && k === "z") {
     e.preventDefault();
     undo();
@@ -1820,16 +1908,28 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (k === " ") {
-    e.preventDefault();
-    togglePlay();
-  } else if (k === "s") split();
+
+  if (k === "v") setView(S.view === "editor" ? "folders" : "editor");
+  else if (k === "f") {
+    setView("folders");
+    $("#fPath").focus();
+    $("#fPath").select();
+  } else if (S.view !== "editor") return;
+  else if (k === "s") split();
   else if (k === "m") merge();
   else if (k === "q") deleteLeft();
   else if (k === "w") deleteRight();
   else if (k === "i") setIn();
   else if (k === "o") setOut();
   else if (k === "r") clearRange();
+  else if (k === "l") toggleLoopRange();
+  else if (k === "k") toggleReady();
+  else if (k === "a") applyAll();
+  else if (k === "g") generateAiDescription();
+  else if (k === "d") saveAiDescription(false);
+  else if (k === "b") saveAiDescription(true);
+  else if (k === "t") openTitle();
+  else if (k === "e") openDescription();
   else if (k === "[") nudgeRate(-1);
   else if (k === "]") nudgeRate(1);
   else if (k === "arrowup") {
