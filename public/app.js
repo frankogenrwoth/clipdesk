@@ -548,7 +548,7 @@ function updatePlayBtn() {
 
 const MIN_RATE = 0.1,
   MAX_RATE = 16;
-const RATE_STEPS = [0.1, MIN_CLIP5, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, 16];
+const RATE_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, 16];
 const rateText = (r) => String(Math.round(r * 100) / 100);
 function cleanRate(value) {
   const r = Number(value);

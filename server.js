@@ -413,18 +413,27 @@ function descriptionFromSegments(segs, ai) {
   return colonDescription(cleanAi(ai, notesText(segs)));
 }
 
-function cleanSegments(raw, duration) {
+function cleanSegments(raw, duration, fps) {
   if (!Array.isArray(raw) || !raw.length)
     throw httpError(400, "No clips to render");
+  // A clip shorter than one source frame has no frame to encode; expand it to
+  // one frame so fine-grained edits still render.
+  const frame = fps > 0 ? 1 / fps : 0.001;
   const out = raw.map((s) => {
-    const start = Number(s.start),
+    let start = Number(s.start),
       end = Number(s.end);
     if (!isFinite(start) || !isFinite(end) || end - start < 0.000001)
       throw httpError(400, "Invalid clip range");
+    start = Math.max(0, start);
+    end = Math.min(duration, end);
+    if (end - start < frame) {
+      end = Math.min(duration, start + frame);
+      if (end - start < frame) start = Math.max(0, duration - frame);
+    }
     const preset = PRESETS.find((p) => p.id === s.preset) ? s.preset : "none";
     return {
-      start: Math.max(0, start),
-      end: Math.min(duration, end),
+      start,
+      end,
       preset,
       note: String(s.note || ""),
     };
@@ -508,7 +517,7 @@ async function startRender(body) {
     throw httpError(403, "Overwrite needs your explicit permission");
   }
   const info = await probe(src);
-  const segs = cleanSegments(body.segments, info.duration);
+  const segs = cleanSegments(body.segments, info.duration, info.fps);
   const speed = cleanSpeed(body.speed === undefined ? config.speed : body.speed);
   const unchanged =
     speed === 1 &&

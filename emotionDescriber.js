@@ -3,7 +3,27 @@
 // Requires Node 18+. No dependencies.
 
 import { SYSTEM_PROMPT, buildUserPrompt } from "./prompt.js";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Load .env.local next to this file (values already in the environment win).
+for (const name of [".env.local", ".env"]) {
+  try {
+    const text = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), name),
+      "utf8",
+    );
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*?)\s*$/);
+      if (!m || m[2].startsWith("#")) continue;
+      const value = m[2].replace(/^["']|["']$/g, "");
+      if (process.env[m[1]] === undefined) process.env[m[1]] = value;
+    }
+  } catch (e) {
+    /* optional */
+  }
+}
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
