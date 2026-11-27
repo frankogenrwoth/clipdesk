@@ -73,6 +73,7 @@ const S = {
   scanning: {},
   cur: null,
   info: null,
+  ai: null,
   segs: [],
   p: 0,
   sel: 0,
@@ -223,6 +224,8 @@ function renderStatus() {
         " · marked " +
         (st.ready ? "✓" : "–")
     : "";
+  $("#aiDescBtn").disabled = !S.cur;
+  $("#saveDescBtn").disabled = !S.cur;
   const b = $("#readyBtn");
   b.disabled = !S.cur;
   b.classList.toggle("on", !!(st && st.ready));
@@ -329,6 +332,7 @@ async function openVideo(file) {
   }
   S.cur = file;
   S.info = info;
+  S.ai = info.ai || (info.edit && info.edit.ai) || null;
   if (info.title) file.title = info.title;
   if (info.status) applyStatus(file, info.status);
   S.range = null;
@@ -739,6 +743,84 @@ function toggleLoopRange() {
   toast(S.loopRange ? "Range will loop" : "Range plays once");
 }
 
+function colonDescription(ai) {
+  const c = ai || { emotions: [], emotional_description: "", narration_fit: [] };
+  const sentence = (s) => (s ? (/[.!?]$/.test(s) ? s : s + ".") : "");
+  return (
+    "Feeling: " +
+    sentence(c.emotional_description) +
+    " Emotions: " +
+    (c.emotions || []).join(", ") +
+    " Narration: " +
+    (c.narration_fit || []).join(" / ")
+  );
+}
+
+function renderAiState() {
+  $("#aiState").textContent = S.ai ? "AI JSON ready to embed" : "";
+}
+
+async function generateAiDescription() {
+  if (!S.cur) return toast("Open a video first");
+  const description = descriptionText();
+  if (!description) return toast("Write a note first");
+  const b = $("#aiDescBtn");
+  b.disabled = true;
+  b.textContent = "Thinking…";
+  try {
+    const ai = await post("/api/describe-ai", { description });
+    S.ai = ai;
+    await post("/api/progress", { path: S.cur.path, ai });
+    snapshot();
+    S.segs[S.sel].note = ai.emotional_description;
+    afterEdit();
+    toast("AI description ready");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    b.disabled = false;
+    b.textContent = "AI description";
+    renderAiState();
+  }
+}
+
+async function saveAiDescription() {
+  if (!S.cur) return toast("Open a video first");
+  const ai = S.ai || {
+    emotions: [],
+    emotional_description: descriptionText(),
+    narration_fit: [],
+  };
+  const path = S.cur.path;
+  dialog(
+    '<h2>Saving description into the file</h2><p class="muted">Stream-copying metadata…</p>',
+    {},
+    { locked: true },
+  );
+  try {
+    await post("/api/metadata/write", {
+      path,
+      description: colonDescription(ai),
+      ai,
+      mode: "overwrite",
+      backup: true,
+      confirmOverwrite: true,
+    });
+    closeDialog();
+    await scanAll();
+    const fresh = findFile(path);
+    if (fresh) await openVideo(fresh);
+    toast("Description saved into the file");
+  } catch (e) {
+    dialog(
+      '<h2>Save failed</h2><p class="err">' +
+        esc(e.message) +
+        '</p><div class="dlg-actions"><button class="btn" data-act="cancel" data-focus>Close</button></div>',
+      { cancel: closeDialog },
+    );
+  }
+}
+
 async function toggleReady() {
   if (!S.cur) return;
   const ready = !(S.cur.status && S.cur.status.ready);
@@ -784,7 +866,8 @@ function scheduleSave() {
     preset: s.preset,
     note: s.note,
   }));
-  const def = isDefault();
+  const ai = S.ai;
+  const def = isDefault() && !ai;
   file.edited = !def;
   applyStatus(file, { edit: !def });
   saveTimer = setTimeout(async () => {
@@ -794,7 +877,7 @@ function scheduleSave() {
         await api("/api/edit", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path, segments: segs }),
+          body: JSON.stringify({ path, segments: segs, ai }),
         });
       renderNav();
     } catch (e) {
@@ -937,6 +1020,7 @@ function renderNote() {
   $("#note").value = s ? s.note : "";
   $("#noteFor").textContent = s ? "Clip " + (S.sel + 1) : "clip";
   $("#noteCount").textContent = (s ? s.note.length : 0) + " chars";
+  renderAiState();
 }
 
 function renderSelInfo() {
@@ -1133,6 +1217,7 @@ async function doRender(mode, backup) {
       mode,
       backup,
       speed: S.rate,
+      ai: S.ai,
       confirmOverwrite: mode === "overwrite",
     });
     const job = await waitJob(id, (p) => {
@@ -1216,6 +1301,7 @@ async function runSaveAs(path, segments) {
       segments,
       mode: "copy",
       speed: S.rate,
+      ai: S.ai,
       allowUnchanged: true,
     });
     const job = await waitJob(id);
@@ -1638,6 +1724,8 @@ $("#undoBtn").addEventListener("click", undo);
 $("#deleteBtn").addEventListener("click", deleteFile);
 $("#titleBtn").addEventListener("click", openTitle);
 $("#descBtn").addEventListener("click", openDescription);
+$("#aiDescBtn").addEventListener("click", generateAiDescription);
+$("#saveDescBtn").addEventListener("click", saveAiDescription);
 $("#saveAsBtn").addEventListener("click", saveAs);
 $("#saveBtn").addEventListener("click", openSave);
 $("#applyAll").addEventListener("click", applyAll);

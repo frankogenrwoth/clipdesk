@@ -134,6 +134,11 @@ function setProgress(file, patch) {
     if (rec[k]) rec[k + "At"] = Date.now();
     else delete rec[k + "At"];
   }
+  if (patch.ai !== undefined) {
+    const ai = cleanAi(patch.ai);
+    if (hasAi(ai)) rec.ai = ai;
+    else delete rec.ai;
+  }
   rec.updated = Date.now();
   progress[file] = rec;
   writeJson(PROGRESS_FILE, progress);
@@ -362,7 +367,24 @@ function cleanMetadata(key, value) {
   return v;
 }
 
-function descriptionFromSegments(segs) {
+function cleanAi(value, fallbackText) {
+  const v = value && typeof value === "object" ? value : {};
+  const strs = (a) =>
+    Array.isArray(a) ? a.filter((x) => typeof x === "string" && x.trim()).slice(0, 8) : [];
+  const text =
+    typeof v.emotional_description === "string"
+      ? v.emotional_description.trim().slice(0, 2000)
+      : String(fallbackText || "").trim().slice(0, 2000);
+  return {
+    emotions: strs(v.emotions),
+    emotional_description: text,
+    narration_fit: strs(v.narration_fit),
+  };
+}
+const hasAi = (ai) =>
+  !!ai && (ai.emotions.length > 0 || ai.narration_fit.length > 0 || !!ai.emotional_description);
+
+function notesText(segs) {
   if (!Array.isArray(segs)) return "";
   return segs
     .map((s, i) => {
@@ -371,6 +393,24 @@ function descriptionFromSegments(segs) {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+// Stable labels with colons: easy to read and to split, empty fields stay explicit.
+function colonDescription(ai) {
+  const c = ai;
+  const sentence = (s) => (s ? (/[.!?]$/.test(s) ? s : s + ".") : "");
+  return (
+    "Feeling: " +
+    sentence(c.emotional_description) +
+    " Emotions: " +
+    c.emotions.join(", ") +
+    " Narration: " +
+    c.narration_fit.join(" / ")
+  );
+}
+
+function descriptionFromSegments(segs, ai) {
+  return colonDescription(cleanAi(ai, notesText(segs)));
 }
 
 function cleanSegments(raw, duration) {
@@ -533,9 +573,11 @@ async function startRender(body) {
     "title",
     outTitle || (titles.files[src] && titles.files[src].title),
   );
+  const incomingAi = cleanAi(body.ai);
+  const savedAi = cleanAi(edits[src] && edits[src].ai);
   const description = cleanMetadata(
     "description",
-    descriptionFromSegments(segs),
+    descriptionFromSegments(segs, hasAi(incomingAi) ? incomingAi : savedAi),
   );
   if (title) args.push("-metadata", "title=" + title);
   if (description) args.push("-metadata", "description=" + description);
@@ -845,17 +887,26 @@ async function writeMetadata(body) {
     );
   });
 
+  if (!fs.existsSync(tmp) || fs.statSync(tmp).size === 0) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch (e) {
+      /* ignore */
+    }
+    throw httpError(500, "ffmpeg produced an empty file");
+  }
+
   try {
     if (mode === "overwrite") {
       if (body.backup)
         fs.renameSync(src, uniquePath(path.join(dir, base + ".bak" + ext)));
       fs.renameSync(tmp, src);
-      setProgress(src, { description: hasDescription });
+      setProgress(src, { description: hasDescription, ai: body.ai });
       return { path: src };
     }
     const out = uniquePath(path.join(dir, base + "_meta" + ext));
     fs.renameSync(tmp, out);
-    setProgress(out, { description: hasDescription });
+    setProgress(out, { description: hasDescription, ai: body.ai });
     return { path: out };
   } catch (e) {
     try {
@@ -1049,6 +1100,7 @@ const server = http.createServer(async (req, res) => {
         ...info,
         title: (titles.files[file] && titles.files[file].title) || null,
         edit: edits[file] || null,
+        ai: (edits[file] && edits[file].ai) || (progress[file] && progress[file].ai) || null,
         status: progressFor(file, info),
       });
     }
@@ -1061,6 +1113,30 @@ const server = http.createServer(async (req, res) => {
       const file = safeFile(body.path);
       const rec = setProgress(file, body);
       return send(res, 200, { path: file, ...rec, ...progressFor(file) });
+    }
+
+    if (p === "/api/describe-ai" && req.method === "POST") {
+      const body = await readBody(req);
+      const description = String(body.description || "").trim();
+      if (!description) throw httpError(400, "Description is empty");
+      let describeEmotion;
+      try {
+        ({ describeEmotion } = await import("./emotionDescriber.js"));
+      } catch (e) {
+        throw httpError(500, "AI module unavailable: " + e.message);
+      }
+      try {
+        const ai = cleanAi(await describeEmotion(description));
+        if (
+          !ai.emotional_description ||
+          ai.emotions.length < 3 ||
+          ai.narration_fit.length < 3
+        )
+          throw new Error("Model returned an incomplete description");
+        return send(res, 200, ai);
+      } catch (e) {
+        throw httpError(502, e.message);
+      }
     }
 
     if (p === "/api/edit" && req.method === "PUT") {
@@ -1077,8 +1153,11 @@ const server = http.createServer(async (req, res) => {
         })),
         saved: Date.now(),
       };
+      const ai = cleanAi(body.ai);
+      if (hasAi(ai)) edits[file].ai = ai;
+      else delete edits[file].ai;
       writeJson(EDITS_FILE, edits);
-      setProgress(file, { edit: true, ready: false });
+      setProgress(file, { edit: true, ready: false, ai });
       return send(res, 200, { ok: true });
     }
 
