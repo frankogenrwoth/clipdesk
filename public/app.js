@@ -189,6 +189,19 @@ function indexAt(lay, p) {
     if (p >= lay[i].t0 - 1e-6 && p < lay[i].t1 - 1e-6) return i;
   return Math.max(0, lay.length - 1);
 }
+// Reverse of srcAt: where a source time lands on the edited timeline.
+function editPosForSource(segs, sourceTime) {
+  let t = 0;
+  for (const s of segs) {
+    for (const [a, b] of segSpans(s)) {
+      if (sourceTime < a - 1e-6) return t;
+      if (sourceTime <= b + 1e-6)
+        return t + Math.min(b - a, Math.max(0, sourceTime - a));
+      t += b - a;
+    }
+  }
+  return t;
+}
 function isFull() {
   return (
     S.cur &&
@@ -968,6 +981,88 @@ function stepSilence(dir, first) {
   );
 }
 
+// Button: use ffmpeg silencedetect to remove every quiet gap from all kept clips.
+async function autoDeleteSilences() {
+  if (!S.cur || !S.info) return;
+  if (!S.info.hasAudio) {
+    toast("This video has no audio track");
+    return;
+  }
+  const path = S.cur.path;
+  const btn = $("#autoSilenceBtn");
+  const rawDb = Number($("#silenceDb").value);
+  const rawMin = Number($("#silenceMin").value);
+  const db = Number.isFinite(rawDb) && rawDb < 0 ? rawDb : -38;
+  const min = Number.isFinite(rawMin) && rawMin >= 0.05 && rawMin <= 60 ? rawMin : 0.3;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Scanning…";
+  try {
+    const q =
+      "path=" +
+      enc(path) +
+      "&noise=" +
+      enc(db + "dB") +
+      "&min=" +
+      enc(min);
+    const { silences } = await api("/api/silences?" + q);
+    if (S.cur.path !== path) return;
+    if (!silences.length) {
+      toast("No silences found with these settings");
+      return;
+    }
+    const lay = layout();
+    const idx = indexAt(lay, S.p);
+    const srcTime = lay[idx] ? srcAt(lay[idx], S.p - lay[idx].t0) : 0;
+    const before = total();
+    const pad = 0.03;
+    const keep = 0.08;
+    const next = [];
+    for (const seg of S.segs) {
+      let parts = segSpans(seg).map(([start, end]) => ({ start, end }));
+      for (const s of silences) {
+        const out = [];
+        for (const part of parts) {
+          const a = Math.max(part.start, s.start - pad);
+          const b = Math.min(part.end, s.end + pad);
+          if (b <= a) {
+            out.push(part);
+            continue;
+          }
+          if (a - part.start >= keep) out.push({ start: part.start, end: a });
+          if (part.end - b >= keep) out.push({ start: b, end: part.end });
+        }
+        parts = out;
+      }
+      for (const part of parts)
+        if (part.end - part.start >= MIN_CLIP)
+          next.push({ ...seg, start: part.start, end: part.end, gaps: [], silent: false });
+    }
+    const after = next.reduce((sum, s) => sum + s.end - s.start, 0);
+    const removed = before - after;
+    if (removed < 0.005) {
+      toast("No removable silences found");
+      return;
+    }
+    clearRange(true);
+    snapshot();
+    S.segs = next;
+    S.p = editPosForSource(next, srcTime);
+    afterEdit();
+    seekEdit(S.p);
+    toast(
+      "Removed " + silences.length + " silence(s) · " + removed.toFixed(3) + "s",
+    );
+  } catch (e) {
+    if (S.cur && S.cur.path === path) toast("Silence scan failed: " + e.message);
+  } finally {
+    if (S.cur && S.cur.path === path) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+}
+
 function setIn() {
   if (!S.cur) return;
   const p = S.p;
@@ -1200,6 +1295,9 @@ function renderControls() {
     "#dropSilBtn",
     "#silPrevBtn",
     "#silNextBtn",
+    "#silenceDb",
+    "#silenceMin",
+    "#autoSilenceBtn",
     "#delLeftBtn",
     "#delRightBtn",
     "#setInBtn",
@@ -1420,6 +1518,7 @@ function showShortcuts() {
     ["Space", "Play / pause (works anywhere, even with a button focused)"],
     ["S / M", "Split / merge selected clip"],
     ["Silences button", "Split at every quiet gap and isolate those clips"],
+    ["Auto delete button", "Remove all quiet gaps with ffmpeg using the Silence/Min settings"],
     [", / .", "Select previous / next isolated silence"],
     ["Q / W", "Delete left / right of playhead"],
     ["I / O", "Set range in / out"],
@@ -2090,6 +2189,7 @@ $("#speedInput").addEventListener("change", () => {
 $("#splitBtn").addEventListener("click", split);
 $("#mergeBtn").addEventListener("click", merge);
 $("#silenceBtn").addEventListener("click", isolateSilences);
+$("#autoSilenceBtn").addEventListener("click", autoDeleteSilences);
 $("#dropSilBtn").addEventListener("click", dropSilences);
 $("#silPrevBtn").addEventListener("click", () => stepSilence(-1));
 $("#silNextBtn").addEventListener("click", () => stepSilence(1));

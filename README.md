@@ -20,6 +20,7 @@ Optional: `PORT=8080 node server.js`, and `CLIPDESK_DATA=/some/dir` to move the 
   - Split (S): cuts the selected clip at the playhead.
   - Merge (M): joins the selected clip with the next one (or the previous one if it is last) back into a single clip. Undo restores it.
   - Delete left (Q) / Delete right (W): trim the selected clip and close the gap.
+  - Auto delete silences: scans the source audio with ffmpeg and removes every quiet gap from all kept clips. Defaults to -38 dB and 0.30 s; adjust the two toolbar fields first if needed.
   - Space plays, left/right arrows step a frame (Shift = 1 second), up/down jump to the start/end of the current clip, Ctrl/Cmd+Z undoes.
 - Precision: timecodes show milliseconds; splits/trims/ranges allow 1 ms steps (Alt+←/→), and the "Go to" field jumps to an exact time (`12.345` or `01:02.345`). ffmpeg trims use microsecond values; clips shorter than one source frame are expanded to one frame on export so they still render.
 - Playback speed: use the Speed buttons (0.5×, 1×, 1.5×, 2×, 4×), type any value in the speed field (0.1×–16×, e.g. 0.75 or 1.2), or use `[` / `]` to step through speeds. Your choice is saved in `data/config.json` and restored on reload. Saving applies that speed to the exported video: the file is re-timed and audio pitch is preserved, so its length matches the preview.

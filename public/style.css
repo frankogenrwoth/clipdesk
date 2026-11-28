@@ -35,6 +35,8 @@ h1,h2{margin:0}
 .main{flex:999 1 560px;min-width:0;padding:20px;display:flex;flex-direction:column;gap:16px}
 .field{display:flex;flex-direction:column;gap:8px}
 .row{display:flex;gap:8px;align-items:center}.row.wrap{flex-wrap:wrap}
+.mini{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#b7c0cf;white-space:nowrap}
+.mini input[type=number]{width:64px;height:36px;padding:0 6px;border:1px solid #2f3848;border-radius:8px;background:#0e1116;color:#e8ecf3;font:inherit}
 input[type=text],input[type=search],textarea{height:44px;padding:0 12px;border-radius:8px;border:1px solid #2f3848;background:#0e1116;color:#e8ecf3;font:inherit;min-width:0}
 .row input.mono,input.mono{font-size:12px;flex:1 1 auto}
 textarea{height:auto;width:100%;padding:10px 12px;line-height:1.5;resize:vertical}

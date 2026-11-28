@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
-const { spawn, execFile } = require("child_process");
+const { spawn, execFile, execFileSync } = require("child_process");
 
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = "127.0.0.1"; // local only: this server can read and overwrite your files
@@ -30,6 +30,112 @@ const MIME = {
 
 fs.mkdirSync(path.join(DATA, "thumbs"), { recursive: true });
 fs.mkdirSync(path.join(DATA, "proxy"), { recursive: true });
+
+// ---------- GPU detection ----------
+// An encoder appearing in `ffmpeg -encoders` does not mean a usable GPU exists.
+// Encode one tiny frame with each candidate; keep the first one that succeeds.
+// A failed GPU render is retried with libx264 so the edit is never lost.
+const GPU_ENCODERS = [
+  {
+    name: "VideoToolbox",
+    encoder: "h264_videotoolbox",
+    hwaccel: "videotoolbox",
+    options: [["-q:v", "65"], ["-b:v", "8M"]],
+    proxy: [["-q:v", "45"], ["-b:v", "2M"]],
+  },
+  {
+    name: "NVENC",
+    encoder: "h264_nvenc",
+    hwaccel: "cuda",
+    options: [["-b:v", "8M"]],
+    proxy: [["-b:v", "2M"]],
+  },
+  {
+    name: "Quick Sync",
+    encoder: "h264_qsv",
+    hwaccel: "qsv",
+    options: [["-global_quality", "18"], ["-b:v", "8M"]],
+    proxy: [["-global_quality", "27"], ["-b:v", "2M"]],
+  },
+  {
+    name: "AMF",
+    encoder: "h264_amf",
+    hwaccel: null,
+    options: [["-quality", "quality", "-b:v", "8M"], ["-b:v", "8M"]],
+    proxy: [["-quality", "balanced", "-b:v", "2M"], ["-b:v", "2M"]],
+  },
+];
+
+function availableHwaccels() {
+  try {
+    const out = execFileSync("ffmpeg", ["-hide_banner", "-hwaccels"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
+    });
+    return new Set(
+      String(out)
+        .split(/\r?\n/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function canEncode(encoder, options) {
+  try {
+    execFileSync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=64x64:r=1",
+        "-frames:v",
+        "1",
+        "-c:v",
+        encoder,
+        ...options,
+        "-pix_fmt",
+        "yuv420p",
+        "-f",
+        "null",
+        "-",
+      ],
+      { stdio: "ignore", timeout: 8000 },
+    );
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function detectGpu() {
+  const hw = availableHwaccels();
+  for (const c of GPU_ENCODERS) {
+    const quality = c.options.find((o) => canEncode(c.encoder, o));
+    if (!quality) continue;
+    const proxy = c.proxy.find((o) => canEncode(c.encoder, o)) || quality;
+    return {
+      ...c,
+      quality,
+      proxy,
+      hwaccel: c.hwaccel && hw.has(c.hwaccel) ? c.hwaccel : null,
+    };
+  }
+  return null;
+}
+
+const GPU = detectGpu();
+console.log(
+  GPU
+    ? "GPU encoder: " + GPU.name + (GPU.hwaccel ? " (+ " + GPU.hwaccel + " decode)" : "")
+    : "GPU encoder: none, using libx264",
+);
 
 // Presets: css = live preview in the browser, ff = the matching ffmpeg filter used when saving.
 const PRESETS = [
@@ -300,6 +406,57 @@ function waveform(file) {
   waveCache.set(key, p);
   p.catch(() => waveCache.delete(key));
   return p;
+}
+
+// ---------- silence detection ----------
+// Ask ffmpeg for the exact quiet ranges; this is more reliable than guessing
+// from preview peaks when the dB threshold or minimum duration changes.
+function detectSilences(file, noise, minDuration) {
+  const args = [
+    "-hide_banner",
+    "-nostats",
+    "-i",
+    file,
+    "-vn",
+    "-af",
+    "silencedetect=noise=" + noise + ":d=" + minDuration,
+    "-f",
+    "null",
+    "-",
+  ];
+  return new Promise((resolve, reject) => {
+    execFile(
+      "ffmpeg",
+      args,
+      { maxBuffer: 16 * 1024 * 1024 },
+      async (err, _stdout, stderr) => {
+        if (err)
+          return reject(httpError(500, "ffmpeg silence detection failed: " + err.message));
+        try {
+          const info = await probe(file);
+          const found = [];
+          let start = null;
+          for (const line of String(stderr).split(/\r?\n/)) {
+            let m = line.match(/silence_start:\s*([0-9.]+)/);
+            if (m) {
+              start = Number(m[1]);
+              continue;
+            }
+            m = line.match(/silence_end:\s*([0-9.]+)/);
+            if (m && start !== null) {
+              found.push({ start, end: Math.min(Number(m[1]), info.duration) });
+              start = null;
+            }
+          }
+          if (start !== null && info.duration > start)
+            found.push({ start, end: info.duration });
+          resolve(found.filter((s) => s.end - s.start >= minDuration - 0.01));
+        } catch (e) {
+          reject(e);
+        }
+      },
+    );
+  });
 }
 
 // ---------- scanning ----------
@@ -633,33 +790,6 @@ async function startRender(body) {
   };
   jobs.set(id, job);
 
-  const args = [
-    "-y",
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostats",
-    "-progress",
-    "pipe:1",
-    "-i",
-    src,
-    "-filter_complex",
-    buildGraph(segs, info.hasAudio, speed),
-    "-map",
-    "[outv]",
-  ];
-  if (info.hasAudio) args.push("-map", "[outa]");
-  args.push(
-    "-c:v",
-    "libx264",
-    "-preset",
-    "medium",
-    "-crf",
-    "18",
-    "-pix_fmt",
-    "yuv420p",
-  );
-  if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "192k");
   const title = cleanMetadata(
     "title",
     outTitle || (titles.files[src] && titles.files[src].title),
@@ -670,33 +800,40 @@ async function startRender(body) {
     "description",
     descriptionFromSegments(segs, hasAi(incomingAi) ? incomingAi : savedAi),
   );
-  if (title) args.push("-metadata", "title=" + title);
-  if (description) args.push("-metadata", "description=" + description);
-  if ([".mp4", ".mov", ".m4v"].includes(ext.toLowerCase()))
-    args.push("-movflags", "+faststart");
-  args.push(tmp);
 
-  const ff = spawn("ffmpeg", args);
-  let stderr = "",
-    buf = "";
-  ff.stdout.on("data", (d) => {
-    buf += d.toString();
-    const lines = buf.split("\n");
-    buf = lines.pop();
-    for (const line of lines) {
-      const m = line.match(/^out_time_(?:us|ms)=(\d+)/);
-      if (m) job.progress = Math.min(0.99, Number(m[1]) / 1e6 / total);
-    }
-  });
-  ff.stderr.on("data", (d) => {
-    stderr += d.toString();
-  });
-  ff.on("error", (e) => {
-    job.status = "error";
-    job.message = "Could not start ffmpeg: " + e.message;
-  });
-  ff.on("close", (code) => {
-    if (job.status === "error") return;
+  const buildArgs = (useGpu) => {
+    const args = [
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostats",
+      "-progress",
+      "pipe:1",
+    ];
+    if (useGpu && GPU && GPU.hwaccel) args.push("-hwaccel", GPU.hwaccel);
+    args.push(
+      "-i",
+      src,
+      "-filter_complex",
+      buildGraph(segs, info.hasAudio, speed),
+      "-map",
+      "[outv]",
+    );
+    if (info.hasAudio) args.push("-map", "[outa]");
+    if (useGpu && GPU) args.push("-c:v", GPU.encoder, ...GPU.quality);
+    else args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18");
+    args.push("-pix_fmt", "yuv420p");
+    if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "192k");
+    if (title) args.push("-metadata", "title=" + title);
+    if (description) args.push("-metadata", "description=" + description);
+    if ([".mp4", ".mov", ".m4v"].includes(ext.toLowerCase()))
+      args.push("-movflags", "+faststart");
+    args.push(tmp);
+    return args;
+  };
+
+  const finish = (code, stderr) => {
     if (code !== 0) {
       try {
         fs.unlinkSync(tmp);
@@ -705,8 +842,7 @@ async function startRender(body) {
       }
       if (outPath) dropTitle(outPath);
       job.status = "error";
-      job.message =
-        "ffmpeg failed: " + stderr.trim().split("\n").slice(-3).join(" ");
+      job.message = "ffmpeg failed: " + stderr.trim().split("\n").slice(-3).join(" ");
       return;
     }
     try {
@@ -730,6 +866,7 @@ async function startRender(body) {
       });
       job.progress = 1;
       job.status = "done";
+      job.message = "";
     } catch (e) {
       try {
         fs.unlinkSync(tmp);
@@ -740,7 +877,55 @@ async function startRender(body) {
       job.status = "error";
       job.message = "Could not replace the file: " + e.message;
     }
-  });
+  };
+
+  const launch = (useGpu) => {
+    const ff = spawn("ffmpeg", buildArgs(useGpu));
+    let stderr = "",
+      buf = "",
+      settled = false;
+    const retry = (reason) => {
+      if (settled) return;
+      settled = true;
+      try {
+        fs.unlinkSync(tmp);
+      } catch (e) {
+        /* ignore */
+      }
+      job.progress = 0;
+      job.message = "GPU failed (" + reason + "), retrying with CPU…";
+      launch(false);
+    };
+    ff.stdout.on("data", (d) => {
+      buf += d.toString();
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        const m = line.match(/^out_time_(?:us|ms)=(\d+)/);
+        if (m) job.progress = Math.min(0.99, Number(m[1]) / 1e6 / total);
+      }
+    });
+    ff.stderr.on("data", (d) => {
+      stderr += d.toString();
+    });
+    ff.on("error", (e) => {
+      if (useGpu) retry(e.message);
+      else if (!settled) {
+        settled = true;
+        job.status = "error";
+        job.message = "Could not start ffmpeg: " + e.message;
+      }
+    });
+    ff.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      if (code !== 0 && useGpu)
+        return retry(stderr.trim().split("\n").slice(-1)[0] || "exit " + code);
+      finish(code, stderr);
+    });
+  };
+
+  launch(!!GPU);
   return job;
 }
 
@@ -765,57 +950,33 @@ async function prepareProxy(file) {
   jobs.set(id, job);
   proxyJobs.set(out, job);
   const tmp = out + ".part.mp4";
-  const args = [
-    "-y",
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostats",
-    "-progress",
-    "pipe:1",
-    "-i",
-    file,
-    "-vf",
-    "scale=-2:'min(720,ih)'",
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-crf",
-    "27",
-    "-pix_fmt",
-    "yuv420p",
-  ];
-  if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "128k");
-  args.push("-movflags", "+faststart", tmp);
-  const ff = spawn("ffmpeg", args);
-  let err = "",
-    buf = "";
-  ff.stdout.on("data", (d) => {
-    buf += d.toString();
-    const lines = buf.split("\n");
-    buf = lines.pop();
-    for (const line of lines) {
-      const m = line.match(/^out_time_(?:us|ms)=(\d+)/);
-      if (m && info.duration)
-        job.progress = Math.min(0.99, Number(m[1]) / 1e6 / info.duration);
-    }
-  });
-  ff.stderr.on("data", (d) => {
-    err += d.toString();
-  });
-  ff.on("error", (e) => {
-    job.status = "error";
-    job.message = e.message;
+  const buildArgs = (useGpu) => {
+    const args = [
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostats",
+      "-progress",
+      "pipe:1",
+    ];
+    if (useGpu && GPU && GPU.hwaccel) args.push("-hwaccel", GPU.hwaccel);
+    args.push("-i", file, "-vf", "scale=-2:'min(720,ih)'");
+    if (useGpu && GPU) args.push("-c:v", GPU.encoder, ...GPU.proxy);
+    else args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "27");
+    args.push("-pix_fmt", "yuv420p");
+    if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "128k");
+    args.push("-movflags", "+faststart", tmp);
+    return args;
+  };
+
+  const finish = (code, err) => {
     proxyJobs.delete(out);
-  });
-  ff.on("close", (code) => {
-    proxyJobs.delete(out);
-    if (job.status === "error") return;
     if (code === 0) {
       fs.renameSync(tmp, out);
       job.status = "done";
       job.progress = 1;
+      job.message = "";
     } else {
       try {
         fs.unlinkSync(tmp);
@@ -825,7 +986,57 @@ async function prepareProxy(file) {
       job.status = "error";
       job.message = err.trim().split("\n").slice(-2).join(" ");
     }
-  });
+  };
+
+  const launch = (useGpu) => {
+    const ff = spawn("ffmpeg", buildArgs(useGpu));
+    let err = "",
+      buf = "",
+      settled = false;
+    const retry = (reason) => {
+      if (settled) return;
+      settled = true;
+      try {
+        fs.unlinkSync(tmp);
+      } catch (e) {
+        /* ignore */
+      }
+      job.progress = 0;
+      job.message = "GPU proxy failed (" + reason + "), retrying with CPU…";
+      launch(false);
+    };
+    ff.stdout.on("data", (d) => {
+      buf += d.toString();
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        const m = line.match(/^out_time_(?:us|ms)=(\d+)/);
+        if (m && info.duration)
+          job.progress = Math.min(0.99, Number(m[1]) / 1e6 / info.duration);
+      }
+    });
+    ff.stderr.on("data", (d) => {
+      err += d.toString();
+    });
+    ff.on("error", (e) => {
+      if (useGpu) retry(e.message);
+      else if (!settled) {
+        settled = true;
+        proxyJobs.delete(out);
+        job.status = "error";
+        job.message = e.message;
+      }
+    });
+    ff.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      if (code !== 0 && useGpu)
+        return retry(err.trim().split("\n").slice(-1)[0] || "exit " + code);
+      finish(code, err);
+    });
+  };
+
+  launch(!!GPU);
   return { id };
 }
 
@@ -1187,6 +1398,17 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/waveform") {
       const file = safeFile(url.searchParams.get("path"));
       return send(res, 200, await waveform(file));
+    }
+
+    if (p === "/api/silences") {
+      const file = safeFile(url.searchParams.get("path"));
+      const noiseRaw = url.searchParams.get("noise") || "-38dB";
+      const minRaw = Number(url.searchParams.get("min") || 0.3);
+      if (!/^-?\d+(\.\d+)?dB$/.test(noiseRaw))
+        throw httpError(400, "Invalid noise threshold");
+      if (!isFinite(minRaw) || minRaw < 0.05 || minRaw > 60)
+        throw httpError(400, "Invalid minimum duration");
+      return send(res, 200, { silences: await detectSilences(file, noiseRaw, minRaw) });
     }
 
     if (p === "/api/info") {
