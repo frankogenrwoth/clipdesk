@@ -43,5 +43,6 @@ Press `?` (or the `?` button in the header) for the full shortcut list. Space pl
 ## Notes
 
 - The server listens on 127.0.0.1 only and refuses any file outside your three folders.
-- Saving re-encodes (H.264 CRF 18, AAC 192k). Filter presets are defined in `server.js` (`PRESETS`): `css` is the live preview, `ff` is the ffmpeg filter used on save. Add your own there.
+- On startup, the server tests for a usable GPU encoder (VideoToolbox, NVENC, Quick Sync or AMF) and uses it for all video encoding, with hardware decoding when available. If a GPU job fails, it automatically retries that job with `libx264`. The chosen encoder is printed in the terminal. Silence detection and AAC audio remain CPU-side because FFmpeg has no GPU implementations for them.
+- Saving re-encodes (H.264, AAC 192k). With no GPU it uses `libx264` at CRF 18; with a GPU it uses quality-equivalent hardware settings. Filter presets are defined in `server.js` (`PRESETS`): `css` is the live preview, `ff` is the ffmpeg filter used on save. Add your own there.
 - Formats the browser cannot play (avi, some mkv/hevc) get a 720p preview copy generated automatically in `data/proxy`. Saving always uses the original file.
