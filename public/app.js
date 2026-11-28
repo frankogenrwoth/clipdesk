@@ -94,6 +94,8 @@ const S = {
   loopRange: false,
   proxy: false,
   bust: 0,
+  wave: null,
+  zoom: 1,
 };
 const F = { folder: "broll", filter: "" };
 let uid = 0;
@@ -107,13 +109,67 @@ const PAUSE =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" fill="currentColor"/><rect x="14" y="5" width="4" height="14" fill="currentColor"/></svg>';
 
 // ---------------- model helpers ----------------
-const newSeg = (start, end, preset, note) => ({
+const newSeg = (start, end, preset, note, silent, gaps) => ({
   id: "s" + ++uid,
   start,
   end,
   preset: preset || "none",
   note: note || "",
+  silent: !!silent,
+  gaps: (gaps || []).map(([a, b]) => [a, b]),
 });
+const SILENCE_LEVEL = 0.02; // ~-34dB: quieter than normal room tone
+const SILENCE_MIN = 0.25; // seconds
+const SILENCE_PAD = 0.12; // leave a little room tone so cuts do not sound sharp
+
+// A clip can keep excluded source spans (removed silence) inside it after a
+// merge. These helpers translate between edited time and the remaining source
+// spans so those gaps never come back during playback or render.
+function segSpans(s) {
+  const out = [];
+  let p = s.start;
+  const gaps = [...(s.gaps || [])].sort((a, b) => a[0] - b[0]);
+  for (const [a, b] of gaps) {
+    const ga = Math.max(p, Math.min(s.end, a));
+    const gb = Math.max(ga, Math.min(s.end, b));
+    if (gb > ga + 1e-9) {
+      if (ga > p + 1e-9) out.push([p, ga]);
+      p = gb;
+    }
+  }
+  if (s.end > p + 1e-9) out.push([p, s.end]);
+  return out;
+}
+const spanLen = (spans) => spans.reduce((a, [x, y]) => a + y - x, 0);
+function srcAt(l, off) {
+  let left = Math.max(0, off);
+  for (const [a, b] of segSpans(l)) {
+    const len = b - a;
+    if (left <= len + 1e-9) return a + Math.min(len, left);
+    left -= len;
+  }
+  return l.end;
+}
+function offAt(l, src) {
+  let off = 0;
+  for (const [a, b] of segSpans(l)) {
+    if (src >= a - 1e-9 && src < b - 1e-9) return off + (src - a);
+    off += b - a;
+  }
+  return null; // a removed gap: no edited position
+}
+function gapsAfter(s, ts) {
+  return (s.gaps || [])
+    .filter(([, b]) => b > ts + 1e-9)
+    .map(([a, b]) => [Math.max(a, ts), b])
+    .filter(([a, b]) => b > a + 1e-9);
+}
+function gapsBefore(s, ts) {
+  return (s.gaps || [])
+    .filter(([a]) => a < ts - 1e-9)
+    .map(([a, b]) => [a, Math.min(b, ts)])
+    .filter(([a, b]) => b > a + 1e-9);
+}
 const preset = (id) =>
   S.presets.find((p) => p.id === id) ||
   S.presets[0] || { id: "none", name: "Original", dot: "#8f9ab0", css: "none" };
@@ -121,13 +177,13 @@ const preset = (id) =>
 function layout() {
   let t = 0;
   return S.segs.map((s) => {
-    const len = s.end - s.start;
+    const len = spanLen(segSpans(s));
     const o = { ...s, len, t0: t, t1: t + len };
     t += len;
     return o;
   });
 }
-const total = () => S.segs.reduce((a, s) => a + (s.end - s.start), 0);
+const total = () => layout().reduce((a, l) => a + l.len, 0);
 function indexAt(lay, p) {
   for (let i = 0; i < lay.length; i++)
     if (p >= lay[i].t0 - 1e-6 && p < lay[i].t1 - 1e-6) return i;
@@ -139,6 +195,7 @@ function isFull() {
     S.segs.length === 1 &&
     S.segs[0].start < MIN_CLIP &&
     S.segs[0].end > S.info.duration - MIN_CLIP &&
+    !(S.segs[0].gaps || []).length &&
     S.segs[0].preset === "none"
   );
 }
@@ -154,21 +211,20 @@ function descriptionText() {
     .join("\n");
 }
 
-function segmentsForRange() {
+function segmentsForRange(all) {
   const lay = layout();
   const tot = total();
-  const a = S.range ? Math.max(0, Math.min(tot, S.range.in)) : 0;
-  const b = S.range ? Math.max(a, Math.min(tot, S.range.out)) : tot;
+  const a = !all && S.range ? Math.max(0, Math.min(tot, S.range.in)) : 0;
+  const b = !all && S.range ? Math.max(a, Math.min(tot, S.range.out)) : tot;
   const out = [];
   lay.forEach((l) => {
-    const from = Math.max(a, l.t0);
-    const to = Math.min(b, l.t1);
-    if (to - from < MIN_CLIP) return;
-    out.push({
-      start: l.start + (from - l.t0),
-      end: l.start + (to - l.t0),
-      preset: l.preset,
-      note: l.note,
+    const from = srcAt(l, Math.max(a, l.t0) - l.t0);
+    const to = srcAt(l, Math.min(b, l.t1) - l.t0);
+    segSpans(l).forEach(([x, y]) => {
+      const s0 = Math.max(from, x);
+      const s1 = Math.min(to, y);
+      if (s1 - s0 < MIN_CLIP) return;
+      out.push({ start: s0, end: s1, preset: l.preset, note: l.note });
     });
   });
   return out;
@@ -361,6 +417,8 @@ async function openVideo(file) {
   S.range = null;
   S.history = [];
   S.proxy = false;
+  S.wave = null;
+  S.zoom = 1;
   $("#proxyMsg").hidden = true;
   const stored =
     info.edit && info.edit.segments && info.edit.segments.length
@@ -373,6 +431,8 @@ async function openVideo(file) {
           Math.min(info.duration, s.end),
           s.preset,
           s.note,
+          s.silent,
+          s.gaps || [],
         ),
       )
     : [newSeg(0, info.duration, "none", "")];
@@ -396,6 +456,15 @@ async function openVideo(file) {
   vid.playbackRate = S.rate;
   renderAll();
   seekEdit(0);
+  const opened = file.path;
+  api("/api/waveform?path=" + enc(file.path))
+    .then((w) => {
+      if (S.cur && S.cur.path === opened) {
+        S.wave = w;
+        drawWave();
+      }
+    })
+    .catch(() => {}); // no audio stream: timeline still works without peaks
 }
 
 function closeVideo() {
@@ -406,6 +475,9 @@ function closeVideo() {
   S.range = null;
   S.p = 0;
   S.sel = 0;
+  S.wave = null;
+  S.zoom = 1;
+  $("#track").scrollLeft = 0;
   vid.removeAttribute("src");
   vid.load();
   $("#empty").hidden = false;
@@ -464,7 +536,7 @@ function seekEdit(p) {
   S.p = p;
   const i = indexAt(lay, p);
   S.playSeg = i;
-  const t = lay[i].start + (p - lay[i].t0);
+  const t = srcAt(lay[i], p - lay[i].t0);
   if (isFinite(t) && vid.readyState > 0) vid.currentTime = t;
   onPos();
 }
@@ -644,11 +716,16 @@ function split() {
     toast("Move the playhead inside the clip to split it");
     return;
   }
-  const ts = l.start + off;
+  const ts = srcAt(l, off);
   clearRange(true);
   snapshot();
   const s = S.segs[i];
-  S.segs.splice(i, 1, { ...s, end: ts }, newSeg(ts, s.end, s.preset, s.note));
+  S.segs.splice(
+    i,
+    1,
+    { ...s, end: ts, gaps: gapsBefore(s, ts) },
+    newSeg(ts, s.end, s.preset, s.note, s.silent, gapsAfter(s, ts)),
+  );
   afterEdit();
   toast("Split at " + fmt(S.p));
 }
@@ -671,9 +748,12 @@ function merge() {
   const note = [String(a.note || "").trim(), String(b.note || "").trim()]
     .filter(Boolean)
     .join("\n");
+  // Keep any removed source audio between the clips as an excluded gap.
+  const between = b.start > a.end + MIN_CLIP ? [[a.end, b.start]] : [];
+  const gaps = [...(a.gaps || []), ...between, ...(b.gaps || [])];
   clearRange(true);
   snapshot();
-  S.segs.splice(i, 2, newSeg(a.start, b.end, a.preset, note));
+  S.segs.splice(i, 2, newSeg(a.start, b.end, a.preset, note, false, gaps));
   afterEdit();
   toast("Merged Clip " + (i + 1) + " and Clip " + (j + 1));
 }
@@ -694,7 +774,8 @@ function deleteLeft() {
   }
   clearRange(true);
   snapshot();
-  S.segs[i] = { ...S.segs[i], start: l.start + off };
+  const ts = srcAt(l, off);
+  S.segs[i] = { ...S.segs[i], start: ts, gaps: gapsAfter(l, ts) };
   S.p = l.t0;
   afterEdit();
   toast("Removed " + off.toFixed(3) + "s from the left of Clip " + (i + 1));
@@ -716,7 +797,8 @@ function deleteRight() {
   }
   clearRange(true);
   snapshot();
-  S.segs[i] = { ...S.segs[i], end: l.start + off };
+  const ts = srcAt(l, off);
+  S.segs[i] = { ...S.segs[i], end: ts, gaps: gapsBefore(l, ts) };
   S.p = l.t0 + Math.max(0, off - MIN_CLIP);
   afterEdit();
   toast(
@@ -739,6 +821,151 @@ function undo() {
   S.p = o.p;
   afterEdit();
   seekEdit(o.p);
+}
+
+// Split one clip at an edited-timeline position, keeping its silent marker.
+function splitAtEdit(p) {
+  const lay = layout();
+  const i = indexAt(lay, p);
+  const l = lay[i];
+  const off = p - l.t0;
+  if (off < MIN_CLIP || l.len - off < MIN_CLIP) return;
+  const s = S.segs[i];
+  const ts = srcAt(l, off);
+  S.segs.splice(
+    i,
+    1,
+    { ...s, end: ts, gaps: gapsBefore(s, ts) },
+    newSeg(ts, s.end, s.preset, s.note, s.silent, gapsAfter(s, ts)),
+  );
+}
+
+// Button: find quiet runs, split at every boundary, mark those clips silent.
+async function isolateSilences() {
+  if (!S.cur) return;
+  const path = S.cur.path;
+  if (!S.wave) {
+    toast("Reading audio…");
+    try {
+      S.wave = await api("/api/waveform?path=" + enc(path));
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+  }
+  if (S.cur.path !== path) return;
+  const wave = S.wave;
+  if (!wave.peaks.length) {
+    toast("This file has no audio track");
+    return;
+  }
+  const tot = total();
+  const lay = layout();
+  const interval = 1 / wave.rate;
+  // Map source-time peaks onto the edited timeline (skipping cut-out audio).
+  const pts = [];
+  let si = 0;
+  for (let k = 0; k < wave.peaks.length; k++) {
+    const st = k * interval;
+    while (si < lay.length - 1 && st >= lay[si].end) si++;
+    const off = offAt(lay[si], st);
+    if (off === null) continue;
+    pts.push([lay[si].t0 + off, wave.peaks[k]]);
+  }
+  const runs = [];
+  let open = null;
+  for (const [t, amp] of pts) {
+    if (amp <= SILENCE_LEVEL) {
+      if (!open) open = { a: t, b: t + interval };
+      else open.b = t + interval;
+    } else if (open) {
+      if (open.b - open.a >= SILENCE_MIN) runs.push(open);
+      open = null;
+    }
+  }
+  if (open && open.b - open.a >= SILENCE_MIN) runs.push(open);
+  if (!runs.length) {
+    toast("No silences found (below -34dB for 0.25s or more)");
+    return;
+  }
+  // Keep a little room tone on both sides so the cut is not a hard edit.
+  runs.forEach((r) => {
+    if (r.b - r.a > SILENCE_PAD * 2 + MIN_CLIP) {
+      r.a += SILENCE_PAD;
+      r.b -= SILENCE_PAD;
+    }
+    r.b = Math.min(r.b, tot);
+  });
+  clearRange(true);
+  snapshot();
+  runs.forEach((r) => {
+    splitAtEdit(r.a);
+    splitAtEdit(r.b);
+  });
+  const after = layout();
+  runs.forEach((r) =>
+    after.forEach((l, i) => {
+      if (l.t1 > r.a + MIN_CLIP && l.t0 < r.b - MIN_CLIP)
+        S.segs[i] = { ...S.segs[i], silent: true };
+    }),
+  );
+  afterEdit();
+  stepSilence(1, true);
+  toast(
+    runs.length +
+      " silence" +
+      (runs.length === 1 ? "" : "s") +
+      " isolated · " +
+      SILENCE_PAD.toFixed(2) +
+      "s padding kept",
+  );
+}
+
+// Remove the isolated silent clips; neighboring clips keep their room tone.
+function dropSilences() {
+  if (!S.cur) return;
+  const n = S.segs.filter((s) => s.silent).length;
+  if (!n) {
+    toast("Click Silences first to isolate them");
+    return;
+  }
+  snapshot();
+  S.segs = S.segs.filter((s) => !s.silent);
+  if (!S.segs.length) S.segs = [newSeg(0, S.info.duration, "none", "")];
+  S.p = Math.min(S.p, total());
+  clearRange(true);
+  afterEdit();
+  toast(n + " silence" + (n === 1 ? "" : "s") + " removed");
+}
+
+// Select the next/previous isolated silence clip.
+function stepSilence(dir, first) {
+  const lay = layout();
+  const ids = S.segs.map((s, i) => (s.silent ? i : -1)).filter((i) => i >= 0);
+  if (!ids.length) {
+    toast("No isolated silences yet — click Silences first");
+    return;
+  }
+  let i = first
+    ? ids[0]
+    : dir > 0
+      ? ids.find((j) => lay[j].t0 > S.p + MIN_CLIP) ?? ids[0]
+      : [...ids].reverse().find((j) => lay[j].t1 < S.p - MIN_CLIP) ?? ids.at(-1);
+  const l = lay[i];
+  S.range = { in: l.t0, out: l.t1 };
+  seekEdit((l.t0 + l.t1) / 2);
+  renderRange();
+  renderSelInfo();
+  toast(
+    "Silence " +
+      (ids.indexOf(i) + 1) +
+      " of " +
+      ids.length +
+      " · " +
+      fmt(l.t0) +
+      "–" +
+      fmt(l.t1),
+  );
 }
 
 function setIn() {
@@ -910,6 +1137,8 @@ function scheduleSave() {
     end: s.end,
     preset: s.preset,
     note: s.note,
+    silent: !!s.silent,
+    gaps: s.gaps || [],
   }));
   const ai = S.ai;
   const def = isDefault() && !ai;
@@ -967,6 +1196,10 @@ function renderControls() {
   [
     "#splitBtn",
     "#mergeBtn",
+    "#silenceBtn",
+    "#dropSilBtn",
+    "#silPrevBtn",
+    "#silNextBtn",
     "#delLeftBtn",
     "#delRightBtn",
     "#setInBtn",
@@ -994,6 +1227,9 @@ function renderControls() {
 function renderTimeline() {
   const lay = layout();
   const tot = total();
+  const inner = $("#tlInner");
+  inner.style.width = S.zoom * 100 + "%";
+  $("#zoomLevel").textContent = Number(S.zoom.toFixed(2)) + "×";
   $("#tlTotal").textContent = fmt(tot);
   $("#tcTotal").textContent = fmt(tot);
   $("#segs").innerHTML = lay
@@ -1002,6 +1238,7 @@ function renderTimeline() {
       return (
         '<div class="seg ' +
         (i === S.sel ? "on" : "") +
+        (s.silent ? " silent" : "") +
         '" style="flex:' +
         s.len +
         ' 1 0%"><b>Clip ' +
@@ -1012,23 +1249,16 @@ function renderTimeline() {
         pr.dot +
         '"></i>' +
         esc(pr.name) +
+        (s.silent ? " · silence" : "") +
         (s.note ? " · note" : "") +
         "</span></div>"
       );
     })
     .join("");
-  const step =
-    tot > 1800
-      ? 300
-      : tot > 600
-        ? 120
-        : tot > 240
-          ? 60
-          : tot > 120
-            ? 30
-            : tot > 60
-              ? 15
-              : 10;
+  // Keep ruler labels roughly 110px apart at any zoom level.
+  const want = tot ? 110 * tot / Math.max(1, inner.clientWidth) : 10;
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  const step = steps.find((s) => s >= want) || Math.ceil(want / 3600) * 3600;
   let ticks = "";
   for (let t = 0; t < tot; t += step)
     ticks +=
@@ -1039,7 +1269,57 @@ function renderTimeline() {
       "</div>";
   $("#ruler").innerHTML = ticks;
   renderRange();
+  drawWave();
   renderHeader();
+}
+
+// Draw audio peaks on the edited timeline, skipping cut-out sections.
+function drawWave() {
+  const cv = $("#wave");
+  const w = $("#tlInner").clientWidth;
+  const h = cv.clientHeight;
+  const wave = S.wave;
+  const tot = total();
+  if (!wave || !wave.rate || !wave.peaks.length || !tot || !w) {
+    cv.hidden = true;
+    return;
+  }
+  cv.hidden = false;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  const cx = cv.getContext("2d");
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cx.clearRect(0, 0, w, h);
+  cx.fillStyle = "#2f3848";
+  cx.fillRect(0, h / 2, w, 1);
+  cx.fillStyle = "#4fd8c8";
+  const lay = layout();
+  const pxSec = w / tot;
+  const interval = 1 / wave.rate;
+  const bar = Math.max(1, Math.min(6, pxSec * interval));
+  let si = 0;
+  for (let k = 0; k < wave.peaks.length; k++) {
+    const st = k * interval;
+    while (si < lay.length - 1 && st >= lay[si].end) si++;
+    const off = offAt(lay[si], st);
+    if (off === null) continue;
+    const x = ((lay[si].t0 + off) / tot) * w;
+    const bh = Math.max(1, wave.peaks[k] * (h - 4));
+    cx.fillRect(x, (h - bh) / 2, bar, bh);
+  }
+}
+
+function zoomBy(factor) {
+  if (!S.cur) return;
+  const tr = $("#track");
+  const tot = total();
+  const ratio = tot ? S.p / tot : 0;
+  const anchor = ratio * $("#tlInner").clientWidth - tr.scrollLeft;
+  S.zoom = Math.max(1, Math.min(64, S.zoom * factor));
+  renderTimeline();
+  tr.scrollLeft = Math.max(0, ratio * $("#tlInner").clientWidth - anchor);
+  onPos();
 }
 
 function renderRange() {
@@ -1139,6 +1419,8 @@ function showShortcuts() {
   const rows = [
     ["Space", "Play / pause (works anywhere, even with a button focused)"],
     ["S / M", "Split / merge selected clip"],
+    ["Silences button", "Split at every quiet gap and isolate those clips"],
+    [", / .", "Select previous / next isolated silence"],
     ["Q / W", "Delete left / right of playhead"],
     ["I / O", "Set range in / out"],
     ["R / L", "Clear range / toggle loop"],
@@ -1147,6 +1429,7 @@ function showShortcuts() {
     ["[ / ]", "Slower / faster preview and export speed"],
     ["← / →", "Step one frame (Shift = 1s, Alt = 1ms)"],
     ["↑ / ↓", "Jump to clip start / end"],
+    ["Ctrl/Cmd + / -", "Zoom the timeline in / out around the playhead"],
     ["Ctrl/Cmd+Z", "Undo last edit"],
     ["Ctrl/Cmd+S", "Save to disk"],
     ["Ctrl/Cmd+Shift+S", "Save as new clip"],
@@ -1279,12 +1562,8 @@ function openSave() {
 async function doRender(mode, backup) {
   const file = S.cur;
   const path = file.path;
-  const segments = S.segs.map((s) => ({
-    start: s.start,
-    end: s.end,
-    preset: s.preset,
-    note: s.note,
-  }));
+  // Overwrite writes the whole edit; Save As honours the selected range.
+  const segments = segmentsForRange(mode !== "copy");
   dialog(
     '<h2>Rendering with ffmpeg</h2><p class="muted" id="rProg">Starting…</p><div class="bar"><i id="rBar"></i></div><p class="muted small">Keep this tab open until it finishes.</p>',
     {},
@@ -1810,6 +2089,10 @@ $("#speedInput").addEventListener("change", () => {
 });
 $("#splitBtn").addEventListener("click", split);
 $("#mergeBtn").addEventListener("click", merge);
+$("#silenceBtn").addEventListener("click", isolateSilences);
+$("#dropSilBtn").addEventListener("click", dropSilences);
+$("#silPrevBtn").addEventListener("click", () => stepSilence(-1));
+$("#silNextBtn").addEventListener("click", () => stepSilence(1));
 $("#delLeftBtn").addEventListener("click", deleteLeft);
 $("#delRightBtn").addEventListener("click", deleteRight);
 $("#setInBtn").addEventListener("click", setIn);
@@ -1843,12 +2126,18 @@ $("#note").addEventListener("input", (e) => {
 const track = $("#track");
 let rangeStart = null;
 function posFromEvent(e) {
-  const r = track.getBoundingClientRect();
+  const r = $("#tlInner").getBoundingClientRect();
   return Math.max(
     0,
     Math.min(total(), ((e.clientX - r.left) / r.width) * total()),
   );
 }
+
+$("#zoomInBtn").addEventListener("click", () => zoomBy(2));
+$("#zoomOutBtn").addEventListener("click", () => zoomBy(0.5));
+window.addEventListener("resize", () => {
+  if (S.cur) renderTimeline();
+});
 function scrubTo(e) {
   seekEdit(posFromEvent(e));
 }
@@ -1918,6 +2207,11 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
+  if ((e.ctrlKey || e.metaKey) && ["+", "=", "-", "_"].includes(k)) {
+    e.preventDefault();
+    zoomBy(k === "-" || k === "_" ? 0.5 : 2);
+    return;
+  }
   if (!S.cur) {
     if (k === "v") setView(S.view === "editor" ? "folders" : "editor");
     return;
@@ -1943,6 +2237,8 @@ document.addEventListener("keydown", (e) => {
   } else if (S.view !== "editor") return;
   else if (k === "s") split();
   else if (k === "m") merge();
+  else if (k === ",") stepSilence(-1);
+  else if (k === ".") stepSilence(1);
   else if (k === "q") deleteLeft();
   else if (k === "w") deleteRight();
   else if (k === "i") setIn();

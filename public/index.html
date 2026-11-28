@@ -71,6 +71,10 @@
     <div class="card tools">
       <button id="splitBtn" class="btn primary" title="Shortcut: S"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>Split</button>
       <button id="mergeBtn" class="btn" title="Shortcut: M"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h7M14 12h7M10 8l4 4-4 4M14 8l-4 4 4 4"/></svg>Merge</button>
+      <button id="silenceBtn" class="btn" title="Find silences: split at every quiet gap and isolate each one">Silences</button>
+      <button id="dropSilBtn" class="btn" title="Remove all isolated silences, keeping a little room tone">Drop silences</button>
+      <button id="silPrevBtn" class="seg-btn" title="Previous isolated silence (,)" aria-label="Previous silence">‹</button>
+      <button id="silNextBtn" class="seg-btn" title="Next isolated silence (.)" aria-label="Next silence">›</button>
       <button id="delLeftBtn" class="btn danger" title="Shortcut: Q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4v16"/><path d="M3 9l5 6M8 9l-5 6"/></svg>Delete left</button>
       <button id="delRightBtn" class="btn danger" title="Shortcut: W"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4v16"/><path d="M16 9l5 6M21 9l-5 6"/></svg>Delete right</button>
       <button id="setInBtn" class="btn" title="Set in (I)" aria-label="Set in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16"/><path d="M18 7l-8 5 8 5z"/></svg></button>
@@ -82,14 +86,17 @@
     </div>
 
     <section class="card" aria-label="Timeline">
-      <div class="card-head"><h2>Timeline</h2><span class="mono muted small"><span id="tlTotal">00:00.0</span> total</span></div>
+      <div class="card-head"><h2>Timeline</h2><span class="mono muted small"><span id="tlTotal">00:00.0</span> total · <button id="zoomOutBtn" class="link" title="Zoom out (Ctrl/Cmd+-)">−</button> <button id="zoomInBtn" class="link" title="Zoom in (Ctrl/Cmd++)">+</button> <span id="zoomLevel">1×</span></span></div>
       <div id="track" class="track" tabindex="0" role="slider" aria-label="Playhead position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-        <div id="ruler" class="ruler"></div>
-        <div id="segs" class="segs"></div>
-        <div id="range" class="range" hidden></div>
-        <div id="playhead" class="playhead"><i></i></div>
+        <div id="tlInner" class="tl-inner">
+          <div id="ruler" class="ruler"></div>
+          <canvas id="wave" class="wave" hidden></canvas>
+          <div id="segs" class="segs"></div>
+          <div id="range" class="range" hidden></div>
+          <div id="playhead" class="playhead"><i></i></div>
+        </div>
       </div>
-      <p class="muted small keys">Space play · S split · M merge · Q/W trim · I/O range in/out · R clear range · [ / ] speed · Shift-drag selects a range · ←/→ frame (Alt = 1ms, Shift = 1s) · type a time in Go to · ↑/↓ clip start/end · Ctrl/Cmd+Z undo · ? all shortcuts</p>
+      <p class="muted small keys">Space play · S split · M merge · Q/W trim · I/O range in/out · R clear range · , / . silent clips · [ / ] speed · Shift-drag selects a range · ←/→ frame (Alt = 1ms, Shift = 1s) · ↑/↓ clip start/end · Ctrl/Cmd +/− zoom · Ctrl/Cmd+Z undo · ? all shortcuts</p>
     </section>
 
     <section class="card">

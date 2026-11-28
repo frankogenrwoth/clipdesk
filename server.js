@@ -265,6 +265,43 @@ function probe(file) {
   return p;
 }
 
+// ---------- waveform ----------
+// Decode one mono channel at low sample rate, then keep the loudest sample in
+// each ~50ms bin. Peaks are enough to see speech pauses and cut out silence.
+const waveCache = new Map();
+const WAVE_HZ = 1000;
+function waveform(file) {
+  const st = fs.statSync(file);
+  const key = file + "|" + st.mtimeMs + "|" + st.size;
+  if (waveCache.has(key)) return waveCache.get(key);
+  const p = new Promise((resolve, reject) => {
+    execFile(
+      "ffmpeg",
+      ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(WAVE_HZ), "-f", "s16le", "-"],
+      { maxBuffer: 64 * 1024 * 1024, encoding: "buffer" },
+      (err, out) => {
+        if (err) return reject(httpError(500, "ffmpeg waveform failed: " + err.message));
+        const stdout = Buffer.from(out);
+        const n = Math.floor(stdout.length / 2);
+        if (!n) return resolve({ rate: 0, peaks: [] });
+        const bin = Math.max(1, Math.round(WAVE_HZ / Math.min(20, 12000 / (n / WAVE_HZ))));
+        const peaks = [];
+        for (let i = 0; i < n; i += bin) {
+          let max = 0;
+          for (let j = i; j < Math.min(i + bin, n); j++)
+            max = Math.max(max, Math.abs(stdout.readInt16LE(j * 2)));
+          peaks.push(Number((max / 32768).toFixed(3)));
+        }
+        resolve({ rate: WAVE_HZ / bin, peaks });
+      },
+    );
+  });
+  if (waveCache.size > 8) waveCache.delete(waveCache.keys().next().value);
+  waveCache.set(key, p);
+  p.catch(() => waveCache.delete(key));
+  return p;
+}
+
 // ---------- scanning ----------
 function walk(dir, base, depth, out) {
   let entries;
@@ -1147,6 +1184,11 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(out).pipe(res);
     }
 
+    if (p === "/api/waveform") {
+      const file = safeFile(url.searchParams.get("path"));
+      return send(res, 200, await waveform(file));
+    }
+
     if (p === "/api/info") {
       const file = safeFile(url.searchParams.get("path"));
       const info = await probe(file);
@@ -1209,6 +1251,11 @@ const server = http.createServer(async (req, res) => {
           end: +s.end,
           preset: String(s.preset || "none"),
           note: String(s.note || ""),
+          silent: !!s.silent,
+          gaps: (Array.isArray(s.gaps) ? s.gaps : [])
+            .slice(0, 200)
+            .map((g) => [Number(g[0]), Number(g[1])])
+            .filter((g) => Number.isFinite(g[0]) && Number.isFinite(g[1]) && g[1] > g[0]),
         })),
         saved: Date.now(),
       };
