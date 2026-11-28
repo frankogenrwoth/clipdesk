@@ -9,6 +9,7 @@ const { spawn, execFile } = require("child_process");
 
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = "127.0.0.1"; // local only: this server can read and overwrite your files
+if (HOST !== "127.0.0.1") return false;
 const DATA = process.env.CLIPDESK_DATA || path.join(__dirname, "data");
 const PUBLIC = path.join(__dirname, "public");
 const VIDEO_EXT = new Set([".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"]);
@@ -104,7 +105,10 @@ function writeJson(file, obj) {
 }
 const MIN_SPEED = 0.1,
   MAX_SPEED = 16;
-const DEFAULT_CONFIG = { folders: { footage: "", broll: "", clips: "" }, speed: 1 };
+const DEFAULT_CONFIG = {
+  folders: { footage: "", broll: "", clips: "" },
+  speed: 1,
+};
 function cleanSpeed(value) {
   const r = Number(value);
   if (!Number.isFinite(r) || r <= 0) return 1;
@@ -303,12 +307,15 @@ async function scanFolder(key) {
       } catch (e) {
         info = { error: e.message };
       }
+      const description = info.embeddedDescription || "";
       files[idx] = {
         name: path.relative(real, f),
         path: f,
         size: st.size,
         mtime: st.mtimeMs,
         title: titleFor(f, key),
+        description,
+        parsedDescription: parseDescription(description),
         duration: info.duration || 0,
         width: info.width,
         height: info.height,
@@ -370,11 +377,15 @@ function cleanMetadata(key, value) {
 function cleanAi(value, fallbackText) {
   const v = value && typeof value === "object" ? value : {};
   const strs = (a) =>
-    Array.isArray(a) ? a.filter((x) => typeof x === "string" && x.trim()).slice(0, 8) : [];
+    Array.isArray(a)
+      ? a.filter((x) => typeof x === "string" && x.trim()).slice(0, 8)
+      : [];
   const text =
     typeof v.emotional_description === "string"
       ? v.emotional_description.trim().slice(0, 2000)
-      : String(fallbackText || "").trim().slice(0, 2000);
+      : String(fallbackText || "")
+          .trim()
+          .slice(0, 2000);
   return {
     emotions: strs(v.emotions),
     emotional_description: text,
@@ -382,7 +393,10 @@ function cleanAi(value, fallbackText) {
   };
 }
 const hasAi = (ai) =>
-  !!ai && (ai.emotions.length > 0 || ai.narration_fit.length > 0 || !!ai.emotional_description);
+  !!ai &&
+  (ai.emotions.length > 0 ||
+    ai.narration_fit.length > 0 ||
+    !!ai.emotional_description);
 
 function notesText(segs) {
   if (!Array.isArray(segs)) return "";
@@ -411,6 +425,37 @@ function colonDescription(ai) {
 
 function descriptionFromSegments(segs, ai) {
   return colonDescription(cleanAi(ai, notesText(segs)));
+}
+
+// Reverse of colonDescription / notesText, for tags found while scanning.
+function parseDescription(text) {
+  const s = String(text || "").trim();
+  if (!s) return null;
+  const m = /^Feeling:\s*([\s\S]*?)\s*Emotions:\s*([\s\S]*?)\s*Narration:\s*([\s\S]*)$/.exec(s);
+  if (m)
+    return {
+      kind: "ai",
+      emotional_description: m[1].replace(/\.$/, ""),
+      emotions: m[2].split(",").map((x) => x.trim()).filter(Boolean),
+      narration_fit: m[3].split("/").map((x) => x.trim()).filter(Boolean),
+    };
+  const clips = s
+    .split(/\n+/)
+    .map((l) => /^Clip \d+:\s*(.*)$/.exec(l.trim()))
+    .filter(Boolean)
+    .map((x) => x[1]);
+  if (clips.length) return { kind: "notes", clips };
+  return { kind: "text", text: s };
+}
+function aiFromDescription(text) {
+  const p = parseDescription(text);
+  return p && p.kind === "ai"
+    ? {
+        emotional_description: p.emotional_description,
+        emotions: p.emotions,
+        narration_fit: p.narration_fit,
+      }
+    : null;
 }
 
 function cleanSegments(raw, duration, fps) {
@@ -465,9 +510,7 @@ function buildGraph(segs, hasAudio, speed) {
     const ff = PRESETS.find((p) => p.id === s.preset).ff;
     const vf = [
       "trim=start=" + s.start.toFixed(6) + ":end=" + s.end.toFixed(6),
-      speed === 1
-        ? "setpts=PTS-STARTPTS"
-        : "setpts=(PTS-STARTPTS)/" + speed,
+      speed === 1 ? "setpts=PTS-STARTPTS" : "setpts=(PTS-STARTPTS)/" + speed,
       "setsar=1",
     ];
     if (ff) vf.push(ff);
@@ -518,7 +561,9 @@ async function startRender(body) {
   }
   const info = await probe(src);
   const segs = cleanSegments(body.segments, info.duration, info.fps);
-  const speed = cleanSpeed(body.speed === undefined ? config.speed : body.speed);
+  const speed = cleanSpeed(
+    body.speed === undefined ? config.speed : body.speed,
+  );
   const unchanged =
     speed === 1 &&
     segs.length === 1 &&
@@ -1109,7 +1154,12 @@ const server = http.createServer(async (req, res) => {
         ...info,
         title: (titles.files[file] && titles.files[file].title) || null,
         edit: edits[file] || null,
-        ai: (edits[file] && edits[file].ai) || (progress[file] && progress[file].ai) || null,
+        parsedDescription: parseDescription(info.embeddedDescription),
+        ai:
+          (edits[file] && edits[file].ai) ||
+          (progress[file] && progress[file].ai) ||
+          aiFromDescription(info.embeddedDescription) ||
+          null,
         status: progressFor(file, info),
       });
     }

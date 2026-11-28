@@ -203,7 +203,16 @@ async function applyFolder(key, value) {
   await scan(key);
   syncPath();
   const n = S.lists[key].files.length;
-  toast("Found " + n + " video" + (n === 1 ? "" : "s") + " in " + NAMES[key]);
+  const d = S.lists[key].files.filter((f) => f.description).length;
+  toast(
+    "Found " +
+      n +
+      " video" +
+      (n === 1 ? "" : "s") +
+      (d ? " · " + d + " description(s)" : "") +
+      " in " +
+      NAMES[key],
+  );
 }
 
 function syncPath() {
@@ -293,7 +302,10 @@ function renderNav() {
           fmtShort(f.duration) +
           (f.width ? " · " + f.height + "p" : "") +
           " · " +
-          fmtSize(f.size);
+          fmtSize(f.size) +
+          (f.description
+            ? " · " + f.description.replace(/\s+/g, " ").slice(0, 60)
+            : "");
       return (
         '<button class="vrow ' +
         (on ? "on" : "") +
@@ -301,7 +313,9 @@ function renderNav() {
         esc(f.path) +
         '" aria-pressed="' +
         !!on +
-        '">' +
+        '"' +
+        (f.description ? ' title="' + esc(f.description) + '"' : "") +
+        ">" +
         '<img src="/api/thumb?path=' +
         enc(f.path) +
         '" loading="lazy" alt="" onerror="this.style.visibility=\'hidden\'">' +
@@ -362,6 +376,18 @@ async function openVideo(file) {
         ),
       )
     : [newSeg(0, info.duration, "none", "")];
+  // Recover a description embedded in the file if no saved note exists.
+  const tag = info.parsedDescription;
+  const embeddedText = tag
+    ? tag.kind === "notes"
+      ? tag.clips.join("\n")
+      : info.embeddedDescription
+    : "";
+  if (
+    embeddedText &&
+    !S.segs.some((s) => String(s.note || "").trim())
+  )
+    S.segs[0].note = embeddedText;
   S.p = 0;
   S.sel = 0;
   S.playSeg = 0;
