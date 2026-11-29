@@ -1,4 +1,5 @@
 "use strict";
+
 // Clip Desk server: zero dependencies. Needs Node 18+ and ffmpeg/ffprobe on PATH.
 const http = require("http");
 const fs = require("fs");
@@ -7,9 +8,11 @@ const os = require("os");
 const crypto = require("crypto");
 const { spawn, execFile, execFileSync } = require("child_process");
 
+// initialize server fields port and host
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = "127.0.0.1"; // local only: this server can read and overwrite your files
 if (HOST !== "127.0.0.1") return false;
+
 const DATA = process.env.CLIPDESK_DATA || path.join(__dirname, "data");
 const PUBLIC = path.join(__dirname, "public");
 const VIDEO_EXT = new Set([".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"]);
@@ -28,6 +31,7 @@ const MIME = {
   ".jpg": "image/jpeg",
 };
 
+/* setup temp folders thumbnails and proxy for faster editing */
 fs.mkdirSync(path.join(DATA, "thumbs"), { recursive: true });
 fs.mkdirSync(path.join(DATA, "proxy"), { recursive: true });
 
@@ -40,8 +44,14 @@ const GPU_ENCODERS = [
     name: "VideoToolbox",
     encoder: "h264_videotoolbox",
     hwaccel: "videotoolbox",
-    options: [["-q:v", "65"], ["-b:v", "8M"]],
-    proxy: [["-q:v", "45"], ["-b:v", "2M"]],
+    options: [
+      ["-q:v", "65"],
+      ["-b:v", "8M"],
+    ],
+    proxy: [
+      ["-q:v", "45"],
+      ["-b:v", "2M"],
+    ],
   },
   {
     name: "NVENC",
@@ -54,15 +64,27 @@ const GPU_ENCODERS = [
     name: "Quick Sync",
     encoder: "h264_qsv",
     hwaccel: "qsv",
-    options: [["-global_quality", "18"], ["-b:v", "8M"]],
-    proxy: [["-global_quality", "27"], ["-b:v", "2M"]],
+    options: [
+      ["-global_quality", "18"],
+      ["-b:v", "8M"],
+    ],
+    proxy: [
+      ["-global_quality", "27"],
+      ["-b:v", "2M"],
+    ],
   },
   {
     name: "AMF",
     encoder: "h264_amf",
     hwaccel: null,
-    options: [["-quality", "quality", "-b:v", "8M"], ["-b:v", "8M"]],
-    proxy: [["-quality", "balanced", "-b:v", "2M"], ["-b:v", "2M"]],
+    options: [
+      ["-quality", "quality", "-b:v", "8M"],
+      ["-b:v", "8M"],
+    ],
+    proxy: [
+      ["-quality", "balanced", "-b:v", "2M"],
+      ["-b:v", "2M"],
+    ],
   },
 ];
 
@@ -133,7 +155,9 @@ function detectGpu() {
 const GPU = detectGpu();
 console.log(
   GPU
-    ? "GPU encoder: " + GPU.name + (GPU.hwaccel ? " (+ " + GPU.hwaccel + " decode)" : "")
+    ? "GPU encoder: " +
+        GPU.name +
+        (GPU.hwaccel ? " (+ " + GPU.hwaccel + " decode)" : "")
     : "GPU encoder: none, using libx264",
 );
 
@@ -383,14 +407,33 @@ function waveform(file) {
   const p = new Promise((resolve, reject) => {
     execFile(
       "ffmpeg",
-      ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(WAVE_HZ), "-f", "s16le", "-"],
+      [
+        "-v",
+        "error",
+        "-i",
+        file,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        String(WAVE_HZ),
+        "-f",
+        "s16le",
+        "-",
+      ],
       { maxBuffer: 64 * 1024 * 1024, encoding: "buffer" },
       (err, out) => {
-        if (err) return reject(httpError(500, "ffmpeg waveform failed: " + err.message));
+        if (err)
+          return reject(
+            httpError(500, "ffmpeg waveform failed: " + err.message),
+          );
         const stdout = Buffer.from(out);
         const n = Math.floor(stdout.length / 2);
         if (!n) return resolve({ rate: 0, peaks: [] });
-        const bin = Math.max(1, Math.round(WAVE_HZ / Math.min(20, 12000 / (n / WAVE_HZ))));
+        const bin = Math.max(
+          1,
+          Math.round(WAVE_HZ / Math.min(20, 12000 / (n / WAVE_HZ))),
+        );
         const peaks = [];
         for (let i = 0; i < n; i += bin) {
           let max = 0;
@@ -431,7 +474,9 @@ function detectSilences(file, noise, minDuration) {
       { maxBuffer: 16 * 1024 * 1024 },
       async (err, _stdout, stderr) => {
         if (err)
-          return reject(httpError(500, "ffmpeg silence detection failed: " + err.message));
+          return reject(
+            httpError(500, "ffmpeg silence detection failed: " + err.message),
+          );
         try {
           const info = await probe(file);
           const found = [];
@@ -625,13 +670,22 @@ function descriptionFromSegments(segs, ai) {
 function parseDescription(text) {
   const s = String(text || "").trim();
   if (!s) return null;
-  const m = /^Feeling:\s*([\s\S]*?)\s*Emotions:\s*([\s\S]*?)\s*Narration:\s*([\s\S]*)$/.exec(s);
+  const m =
+    /^Feeling:\s*([\s\S]*?)\s*Emotions:\s*([\s\S]*?)\s*Narration:\s*([\s\S]*)$/.exec(
+      s,
+    );
   if (m)
     return {
       kind: "ai",
       emotional_description: m[1].replace(/\.$/, ""),
-      emotions: m[2].split(",").map((x) => x.trim()).filter(Boolean),
-      narration_fit: m[3].split("/").map((x) => x.trim()).filter(Boolean),
+      emotions: m[2]
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      narration_fit: m[3]
+        .split("/")
+        .map((x) => x.trim())
+        .filter(Boolean),
     };
   const clips = s
     .split(/\n+/)
@@ -738,6 +792,28 @@ function buildGraph(segs, hasAudio, speed) {
   return parts.join(";");
 }
 
+function compressionGraph(graph, maxDim) {
+  const cap = Math.max(480, Math.min(3840, Math.round(Number(maxDim) || 1920)));
+  // Cap the long edge and keep even dimensions; never upscale smaller sources.
+  const scale =
+    "scale='if(gte(iw,ih),trunc(min(" + cap + ",iw)/2)*2,-2)':" +
+    "'if(gte(iw,ih),-2,trunc(min(" + cap + ",ih)/2)*2)'";
+  return graph + ";[outv]" + scale + "[cv]";
+}
+
+function compressionCodecArgs(useGpu, quality) {
+  const q = Math.max(18, Math.min(28, Math.round(Number(quality) || 23)));
+  if (useGpu && GPU) {
+    if (GPU.encoder === "h264_nvenc")
+      return ["-rc", "vbr", "-cq", String(q), "-b:v", "0"];
+    if (GPU.encoder === "h264_videotoolbox")
+      return ["-q:v", String(Math.round(q * 2.8))];
+    if (GPU.encoder === "h264_qsv") return ["-global_quality", String(q)];
+    return [...GPU.quality]; // AMF: reuse the option proven at startup.
+  }
+  return ["-preset", "medium", "-crf", String(q)];
+}
+
 function uniquePath(p) {
   if (!fs.existsSync(p)) return p;
   const ext = path.extname(p),
@@ -758,7 +834,17 @@ async function startRender(body) {
   const speed = cleanSpeed(
     body.speed === undefined ? config.speed : body.speed,
   );
+  const compression =
+    body.compression && typeof body.compression === "object"
+      ? body.compression
+      : null;
+  const graph = buildGraph(segs, info.hasAudio, speed);
+  const fullGraph = compression
+    ? compressionGraph(graph, compression.maxDim)
+    : graph;
+  const videoOut = compression ? "[cv]" : "[outv]";
   const unchanged =
+    !compression &&
     speed === 1 &&
     segs.length === 1 &&
     segs[0].start < 0.001 &&
@@ -774,8 +860,9 @@ async function startRender(body) {
     dir,
     ".clipdesk-" + crypto.randomBytes(5).toString("hex") + ext,
   );
+  const suffix = body.suffix === "compressed" ? "_compressed" : "_edit";
   const outPath =
-    mode === "copy" ? uniquePath(path.join(dir, base + "_edit" + ext)) : null;
+    mode === "copy" ? uniquePath(path.join(dir, base + suffix + ext)) : null;
   const outFolder = outPath ? folderKeyOf(outPath) : null;
   const outTitle = outFolder ? titleFor(outPath, outFolder) : null;
   const total = segs.reduce((a, s) => a + (s.end - s.start), 0) / speed;
@@ -812,19 +899,20 @@ async function startRender(body) {
       "pipe:1",
     ];
     if (useGpu && GPU && GPU.hwaccel) args.push("-hwaccel", GPU.hwaccel);
-    args.push(
-      "-i",
-      src,
-      "-filter_complex",
-      buildGraph(segs, info.hasAudio, speed),
-      "-map",
-      "[outv]",
-    );
+    args.push("-i", src, "-filter_complex", fullGraph, "-map", videoOut);
     if (info.hasAudio) args.push("-map", "[outa]");
-    if (useGpu && GPU) args.push("-c:v", GPU.encoder, ...GPU.quality);
+    if (compression)
+      args.push(
+        "-c:v",
+        useGpu && GPU ? GPU.encoder : "libx264",
+        ...compressionCodecArgs(useGpu, compression.quality),
+      );
+    else if (useGpu && GPU)
+      args.push("-c:v", GPU.encoder, ...GPU.quality);
     else args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18");
     args.push("-pix_fmt", "yuv420p");
-    if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "192k");
+    if (info.hasAudio)
+      args.push("-c:a", "aac", "-b:a", compression ? "128k" : "192k");
     if (title) args.push("-metadata", "title=" + title);
     if (description) args.push("-metadata", "description=" + description);
     if ([".mp4", ".mov", ".m4v"].includes(ext.toLowerCase()))
@@ -842,7 +930,8 @@ async function startRender(body) {
       }
       if (outPath) dropTitle(outPath);
       job.status = "error";
-      job.message = "ffmpeg failed: " + stderr.trim().split("\n").slice(-3).join(" ");
+      job.message =
+        "ffmpeg failed: " + stderr.trim().split("\n").slice(-3).join(" ");
       return;
     }
     try {
@@ -1336,6 +1425,13 @@ const server = http.createServer(async (req, res) => {
         PRESETS.map(({ id, name, dot, css }) => ({ id, name, dot, css })),
       );
 
+    if (p === "/api/capabilities")
+      return send(res, 200, {
+        gpu: GPU
+          ? { name: GPU.name, encoder: GPU.encoder, hwaccel: GPU.hwaccel }
+          : null,
+      });
+
     if (p === "/api/config" && req.method === "GET")
       return send(res, 200, config);
 
@@ -1408,7 +1504,9 @@ const server = http.createServer(async (req, res) => {
         throw httpError(400, "Invalid noise threshold");
       if (!isFinite(minRaw) || minRaw < 0.05 || minRaw > 60)
         throw httpError(400, "Invalid minimum duration");
-      return send(res, 200, { silences: await detectSilences(file, noiseRaw, minRaw) });
+      return send(res, 200, {
+        silences: await detectSilences(file, noiseRaw, minRaw),
+      });
     }
 
     if (p === "/api/info") {
@@ -1477,7 +1575,10 @@ const server = http.createServer(async (req, res) => {
           gaps: (Array.isArray(s.gaps) ? s.gaps : [])
             .slice(0, 200)
             .map((g) => [Number(g[0]), Number(g[1])])
-            .filter((g) => Number.isFinite(g[0]) && Number.isFinite(g[1]) && g[1] > g[0]),
+            .filter(
+              (g) =>
+                Number.isFinite(g[0]) && Number.isFinite(g[1]) && g[1] > g[0],
+            ),
         })),
         saved: Date.now(),
       };

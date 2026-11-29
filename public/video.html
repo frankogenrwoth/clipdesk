@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip Desk — Video Cleanup</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .tool{max-width:960px;margin:0 auto;padding:24px 20px 60px;display:flex;flex-direction:column;gap:16px}
+  .tool .card{padding:18px;display:flex;flex-direction:column;gap:14px}
+  .filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+  .filters .preset{min-height:96px}
+  .filters .sw img{width:120px;height:68px}
+  .back{text-decoration:none;display:inline-flex;align-items:center;height:44px;padding:0 16px;border:1px solid #2f3848;border-radius:10px;background:#1a202b;color:#e8ecf3;font-weight:600}
+  label.check{min-height:44px}
+  .tool select{height:36px;padding:0 8px;border:1px solid #2f3848;border-radius:8px;background:#0e1116;color:#e8ecf3}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" fill="currentColor"/></svg></span>Clip Desk</div>
+  <nav class="views" aria-label="Views">
+    <a class="seg-btn on" href="/">Editor / Folders</a>
+    <button class="seg-btn" disabled>Video cleanup</button>
+  </nav>
+  <div class="crumb">Post-generation cleanup</div>
+</header>
+
+<main class="tool">
+  <section class="card">
+    <h1 class="label big">Video to clean</h1>
+    <div class="field">
+      <label for="path" class="label small">Path to generated video</label>
+      <div class="row wrap">
+        <input id="path" class="mono" type="text" spellcheck="false" placeholder="/Users/me/Videos/generated.mp4">
+        <button id="loadBtn" class="btn">Load</button>
+      </div>
+      <div class="muted small">Use a path inside a folder configured in Clip Desk.</div>
+      <div id="msg" class="muted small"></div>
+    </div>
+    <div id="facts" class="facts"></div>
+  </section>
+
+  <section class="card">
+    <h2 class="label big">Silence removal</h2>
+    <label class="check"><input id="removeSilence" type="checkbox"> Automatically remove silent parts</label>
+    <div class="row wrap">
+      <span class="mini">Quiet threshold <input id="noise" type="number" value="-38" step="1"> dB</span>
+      <span class="mini">Minimum silence <input id="minSilence" type="number" value="0.30" step="0.05" min="0.05"> s</span>
+      <span id="silenceInfo" class="muted small"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="label big">Filters</h2>
+    <div id="filters" class="filters"><span class="muted small">Loading filters…</span></div>
+    <div class="muted small">Filter is applied to the whole video. “Original” makes no color change.</div>
+  </section>
+
+  <section class="card">
+    <h2 class="label big">Compression</h2>
+    <div class="row wrap">
+      <span class="mini">Max edge <select id="maxDim"><option value="1920">1920 (1080p)</option><option value="1280">1280 (720p)</option><option value="3840">3840 (4K)</option></select></span>
+      <span class="mini">Quality <input id="quality" type="number" value="23" min="18" max="28" step="1"></span>
+      <span id="gpuInfo" class="muted small">Detecting GPU…</span>
+    </div>
+    <div class="muted small">Lower quality number means better quality and a larger file. The best available GPU encoder is selected automatically, with a CPU fallback.</div>
+    <div class="row wrap">
+      <button id="compressBtn" class="btn primary" disabled>Compress &amp; save</button>
+      <span id="compressInfo" class="muted small"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <label class="check"><input id="overwrite" type="checkbox"> Save over the original (keeps a .bak copy)</label>
+    <div class="row wrap">
+      <button id="saveBtn" class="btn" disabled>Save cleaned video</button>
+      <span id="saveInfo" class="muted small"></span>
+    </div>
+    <div class="bar"><i id="bar"></i></div>
+    <div id="toast" class="toast" hidden></div>
+  </section>
+</main>
+
+<script src="video.js"></script>
+</body>
+</html>
